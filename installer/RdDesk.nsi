@@ -9,12 +9,13 @@ Unicode true
   !define SF_SELECTED 1
 !endif
 
-!define APP_NAME "Rd桌面整理"
-!define APP_VERSION "1.4.3"
-!define APP_VERSION_QUAD "1.4.3.0"
-!define APP_EXE "Rd桌面整理.exe"
-!define PUBLISHER "Raymondaix"
-!define PAYLOAD_FILE "..\Rd桌面整理.exe"
+!define APP_NAME "RD-Grid"
+!define APP_VERSION "1.4.4"
+!define APP_VERSION_QUAD "1.4.4.0"
+!define APP_EXE "RD-Grid.exe"
+!define PUBLISHER "RaymonDaiX"
+!define PAYLOAD_FILE "..\RD-Grid.exe"
+!define LEGACY_APP_EXE "Rd桌面整理.exe"
 !define ICON_FILE "..\src\GridDesk.ico"
 !define RUN_KEY "Software\Microsoft\Windows\CurrentVersion\Run"
 !define UNINST_ROOT "Software\Microsoft\Windows\CurrentVersion\Uninstall"
@@ -28,20 +29,24 @@ Unicode true
 
 !ifdef RD_TEST
   !define INSTALL_SUBDIR "RdDesktop-Test"
-  !define OUT_FILE "..\dist\RdDesktop-test.exe"
-  !define ORIGINAL_FILENAME "RdDesktop-test.exe"
+  !define OUT_FILE "..\dist\RD-Grid-test.exe"
+  !define ORIGINAL_FILENAME "RD-Grid-test.exe"
   !define UNINST_KEY "GridDesk-Test"
   !define RUN_VALUE "GridDesk-Test"
-  !define SHORTCUT_NAME "Rd桌面整理-Test"
-  !define DISPLAY_NAME "Rd桌面整理 测试版"
+  !define SHORTCUT_NAME "RD-Grid-Test"
+  !define DISPLAY_NAME "RD-Grid 测试版"
+  !define LEGACY_DISPLAY_NAME "Rd桌面整理 测试版"
+  !define LEGACY_SHORTCUT_NAME "Rd桌面整理-Test"
 !else
   !define INSTALL_SUBDIR "RdDesktop"
-  !define OUT_FILE "..\dist\RdDesktop-${APP_VERSION}-x64-Setup.exe"
-  !define ORIGINAL_FILENAME "RdDesktop-${APP_VERSION}-x64-Setup.exe"
+  !define OUT_FILE "..\dist\RD-Grid-${APP_VERSION}-x64-Setup.exe"
+  !define ORIGINAL_FILENAME "RD-Grid-${APP_VERSION}-x64-Setup.exe"
   !define UNINST_KEY "GridDesk"
   !define RUN_VALUE "GridDesk"
-  !define SHORTCUT_NAME "Rd桌面整理"
-  !define DISPLAY_NAME "Rd桌面整理"
+  !define SHORTCUT_NAME "RD-Grid"
+  !define DISPLAY_NAME "RD-Grid"
+  !define LEGACY_DISPLAY_NAME "Rd桌面整理"
+  !define LEGACY_SHORTCUT_NAME "Rd桌面整理"
 !endif
 
 Name "${DISPLAY_NAME}"
@@ -241,6 +246,58 @@ Function ApplyOptionalComponents
   ${Else}
     Call RemoveOwnStartup
   ${EndIf}
+
+  Call CleanupLegacy
+FunctionEnd
+
+; 仅当旧版卸载登记确认指向本安装目录后，清理确实属于旧安装的快捷方式与旧主程序
+Function CleanupLegacy
+  ${If} $R5 != "1"
+    Return
+  ${EndIf}
+
+  StrCpy $R2 "$SMPROGRAMS\${LEGACY_SHORTCUT_NAME}.lnk"
+  ClearErrors
+  ${If} ${FileExists} "$R2"
+    StrCpy $R0 "$R2"
+    Call ReadShortcut
+    ${If} $R1 == "$INSTDIR\${LEGACY_APP_EXE}"
+      Delete "$R2"
+    ${EndIf}
+  ${EndIf}
+
+  StrCpy $R2 "$SMPROGRAMS\卸载 ${LEGACY_SHORTCUT_NAME}.lnk"
+  ClearErrors
+  ${If} ${FileExists} "$R2"
+    StrCpy $R0 "$R2"
+    Call ReadShortcut
+    ${If} $R1 == "$INSTDIR\Uninstall.exe"
+      Delete "$R2"
+    ${EndIf}
+  ${EndIf}
+
+  StrCpy $R2 "$DESKTOP\${LEGACY_SHORTCUT_NAME}.lnk"
+  ClearErrors
+  ${If} ${FileExists} "$R2"
+    StrCpy $R0 "$R2"
+    Call ReadShortcut
+    ${If} $R1 == "$INSTDIR\${LEGACY_APP_EXE}"
+      Delete "$R2"
+    ${EndIf}
+  ${EndIf}
+
+  ; 仅删除经版本信息确认为旧版 1.4.x 可执行文件的旧主程序，避免误删同名数据
+  ClearErrors
+  GetDLLVersion "$INSTDIR\${LEGACY_APP_EXE}" $0 $1
+  IfErrors legacy_exe_keep
+  IntOp $2 $0 >> 16
+  IntOp $3 $0 & 0xFFFF
+  ${If} $2 == 1
+  ${AndIf} $3 == 4
+    Delete "$INSTDIR\${LEGACY_APP_EXE}"
+  ${EndIf}
+legacy_exe_keep:
+  ClearErrors
 FunctionEnd
 
 Function FailInstall
@@ -353,9 +410,14 @@ Function RemoveOwnStartup
   ClearErrors
   ReadRegStr $0 HKCU "${RUN_KEY}" "${RUN_VALUE}"
   ClearErrors
-  StrCmp $0 '"$INSTDIR\${APP_EXE}" --startup' 0 startup_not_ours
+  StrCmp $0 '"$INSTDIR\${APP_EXE}" --startup' 0 check_legacy_startup
     DeleteRegValue HKCU "${RUN_KEY}" "${RUN_VALUE}"
-startup_not_ours:
+    Goto startup_value_done
+check_legacy_startup:
+    StrCmp $R5 "1" 0 startup_value_done
+    StrCmp $0 '"$INSTDIR\${LEGACY_APP_EXE}" --startup' 0 startup_value_done
+    DeleteRegValue HKCU "${RUN_KEY}" "${RUN_VALUE}"
+startup_value_done:
   Pop $0
 FunctionEnd
 
@@ -372,6 +434,24 @@ Function .onInit
   ; 固定安装目录，忽略命令行 /D= 覆盖
   StrCpy $INSTDIR "$LOCALAPPDATA\Programs\Raymondaix\${INSTALL_SUBDIR}"
   StrCpy $R7 "0"
+
+  ; 只有旧版 1.4.3 卸载登记的名称、图标、位置与卸载命令都精确指向本安装目录，才视作可信的旧版升级
+  StrCpy $R5 "0"
+  ClearErrors
+  ReadRegStr $0 HKCU "${UNINST_ROOT}\${UNINST_KEY}" "InstallLocation"
+  ClearErrors
+  ReadRegStr $1 HKCU "${UNINST_ROOT}\${UNINST_KEY}" "UninstallString"
+  ClearErrors
+  ReadRegStr $2 HKCU "${UNINST_ROOT}\${UNINST_KEY}" "DisplayName"
+  ClearErrors
+  ReadRegStr $3 HKCU "${UNINST_ROOT}\${UNINST_KEY}" "DisplayIcon"
+  ClearErrors
+  ${If} $0 == "$INSTDIR"
+  ${AndIf} $1 == '"$INSTDIR\Uninstall.exe"'
+  ${AndIf} $2 == "${LEGACY_DISPLAY_NAME}"
+  ${AndIf} $3 == "$INSTDIR\${LEGACY_APP_EXE},0"
+    StrCpy $R5 "1"
+  ${EndIf}
 
   !ifdef RD_TEST
     StrCpy $1 $CMDLINE
@@ -460,9 +540,14 @@ dotnet_no_open:
   ClearErrors
   ReadRegStr $0 HKCU "${RUN_KEY}" "${RUN_VALUE}"
   ClearErrors
-  StrCmp $0 '"$INSTDIR\${APP_EXE}" --startup' 0 autostart_not_exist
+  StrCmp $0 '"$INSTDIR\${APP_EXE}" --startup' 0 check_legacy_autostart
     StrCpy $R8 "1"
-autostart_not_exist:
+    Goto autostart_detected
+check_legacy_autostart:
+    StrCmp $R5 "1" 0 autostart_detected
+    StrCmp $0 '"$INSTDIR\${LEGACY_APP_EXE}" --startup' 0 autostart_detected
+    StrCpy $R8 "1"
+autostart_detected:
   !ifdef RD_TEST
     ${If} $R7 == "1"
       StrCpy $R8 "1"
@@ -474,6 +559,35 @@ autostart_not_exist:
     SectionSetFlags ${SecAutoStart} ${SF_SELECTED}
   ${Else}
     SectionSetFlags ${SecAutoStart} 0
+  ${EndIf}
+
+  ; 已有指向本安装目录新主程序的桌面快捷方式时保留原勾选；旧版快捷方式指向旧主程序时同样保留
+  StrCpy $R4 "0"
+  StrCpy $R2 "$DESKTOP\${SHORTCUT_NAME}.lnk"
+  ClearErrors
+  ${If} ${FileExists} "$R2"
+    StrCpy $R0 "$R2"
+    Call ReadShortcut
+    ${If} $R1 == "$INSTDIR\${APP_EXE}"
+      StrCpy $R4 "1"
+    ${EndIf}
+  ${EndIf}
+  ${If} $R4 == "0"
+  ${AndIf} $R5 == "1"
+    StrCpy $R2 "$DESKTOP\${LEGACY_SHORTCUT_NAME}.lnk"
+    ClearErrors
+    ${If} ${FileExists} "$R2"
+      StrCpy $R0 "$R2"
+      Call ReadShortcut
+      ${If} $R1 == "$INSTDIR\${LEGACY_APP_EXE}"
+        StrCpy $R4 "1"
+      ${EndIf}
+    ${EndIf}
+  ${EndIf}
+  ${If} $R4 == "1"
+    SectionSetFlags ${SecDesktop} ${SF_SELECTED}
+  ${Else}
+    SectionSetFlags ${SecDesktop} 0
   ${EndIf}
 FunctionEnd
 

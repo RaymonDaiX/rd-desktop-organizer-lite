@@ -1,11 +1,11 @@
 $ErrorActionPreference='Stop'
-$test=(Resolve-Path "$PSScriptRoot\..\dist\RdDesktop-test.exe").Path
+$test=(Resolve-Path "$PSScriptRoot\..\dist\RD-Grid-test.exe").Path
 $app=Join-Path $env:LOCALAPPDATA 'Programs\Raymondaix\RdDesktop-Test'
 $unreg='HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\GridDesk-Test'
 $run='HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
-$link=[Environment]::GetFolderPath('Programs')+'\Rd桌面整理-Test.lnk'
-$unlink=[Environment]::GetFolderPath('Programs')+'\卸载 Rd桌面整理-Test.lnk'
-$desktopLink=[Environment]::GetFolderPath('DesktopDirectory')+'\Rd桌面整理-Test.lnk'
+$link=[Environment]::GetFolderPath('Programs')+'\RD-Grid-Test.lnk'
+$unlink=[Environment]::GetFolderPath('Programs')+'\卸载 RD-Grid-Test.lnk'
+$desktopLink=[Environment]::GetFolderPath('DesktopDirectory')+'\RD-Grid-Test.lnk'
 function Get-TestValue { (Get-ItemProperty -LiteralPath $run).'GridDesk-Test' }
 function Assert-Result($ok,$desc) { if(!$ok){ throw "FAIL $desc" }; Write-Output "PASS $desc" }
 function Install-TestBuild($argsToUse) {
@@ -17,10 +17,10 @@ foreach($path in $app,$unreg,$link,$unlink,$desktopLink){if(Test-Path -LiteralPa
 if($null -ne (Get-TestValue)){throw "Existing test startup"}
 try {
     Install-TestBuild '/S /AUTOSTART=1'
-    Assert-Result ((Get-FileHash -LiteralPath "$app\Rd桌面整理.exe").Hash -eq (Get-FileHash -LiteralPath "$PSScriptRoot\..\Rd桌面整理.exe").Hash) "payload SHA256"
-    Assert-Result ((Get-ItemProperty -LiteralPath $unreg).DisplayVersion -eq '1.4.3' -and (Get-ItemProperty -LiteralPath $unreg).InstallLocation -eq $app) 'version and location'
+    Assert-Result ((Get-FileHash -LiteralPath "$app\RD-Grid.exe").Hash -eq (Get-FileHash -LiteralPath "$PSScriptRoot\..\RD-Grid.exe").Hash) "payload SHA256"
+    Assert-Result ((Get-ItemProperty -LiteralPath $unreg).DisplayVersion -eq '1.4.4' -and (Get-ItemProperty -LiteralPath $unreg).InstallLocation -eq $app) 'version and location'
     Assert-Result ((Test-Path -LiteralPath $link) -and (Test-Path -LiteralPath $unlink) -and !(Test-Path -LiteralPath $desktopLink)) 'Start menu and desktop default'
-    $cmd='"'+$app+'\Rd桌面整理.exe" --startup'
+    $cmd='"'+$app+'\RD-Grid.exe" --startup'
     Assert-Result ((Get-TestValue) -eq $cmd) 'startup enabled'
     Install-TestBuild '/S'
     Assert-Result ((Get-TestValue) -eq $cmd) 'upgrade remembers startup'
@@ -38,6 +38,6 @@ try {
 }
 Assert-Result ((Get-Content -LiteralPath "$app\rd-test-sentinel.txt") -eq 'safe') 'unrelated file preserved'
 Remove-Item -LiteralPath "$app\rd-test-sentinel.txt"
-foreach($path in "$app\Rd桌面整理.exe","$app\Uninstall.exe",$unreg,$link,$unlink,$desktopLink){Assert-Result (!(Test-Path -LiteralPath $path)) "removed $path"}
+foreach($path in "$app\RD-Grid.exe","$app\Uninstall.exe",$unreg,$link,$unlink,$desktopLink){Assert-Result (!(Test-Path -LiteralPath $path)) "removed $path"}
 Assert-Result ($null -eq (Get-TestValue) -and (Get-ItemProperty -LiteralPath $run).GridDesk -eq $original) 'startup cleaned and portable edition untouched'
 if(!(Get-ChildItem -LiteralPath $app -Force)){[IO.Directory]::Delete($app,$false)}

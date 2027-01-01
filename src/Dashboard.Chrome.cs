@@ -59,7 +59,7 @@ internal partial class Dashboard
     {
         WindowActions.Children.Add(ChromeButton("min",15,"最小化",()=>WindowState=WindowState.Minimized));
         WindowActions.Children.Add(ChromeButton("max",14,"最大化 / 还原",()=>WindowState=WindowState==WindowState.Normal?WindowState.Maximized:WindowState.Normal));
-        WindowActions.Children.Add(ChromeButton("close",14,"退出 Rd桌面整理",app.Quit,true));
+        WindowActions.Children.Add(ChromeButton("close",14,"退出 RD-Grid",app.Quit,true));
     }
 
     void BuildHeaderActions()

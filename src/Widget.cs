@@ -14,7 +14,7 @@ internal sealed class Widget:Window
     public Widget(App app,Section g,int index)
     {
         Style=(Style)Application.Current.FindResource(typeof(Window));
-        this.app=app;Section=g;Title="Rd桌面整理 · "+g.Name;
+        this.app=app;Section=g;Title="RD-Grid · "+g.Name;
         WindowStyle=WindowStyle.None;ShowInTaskbar=false;AllowsTransparency=true;Background=Brushes.Transparent;
         Effects=new WindowEffects(this);
         SourceInitialized+=(_,_)=>{WindowEffects.HideFromSwitcher(this);Effects.Attach();};
@@ -99,7 +99,7 @@ internal sealed class Widget:Window
         }
         bool folded=g.Folded;
         double desiredHeight=PeekExpanded?PreviewHeight():g.H;
-        Title="Rd桌面整理 · "+g.Name;
+        Title="RD-Grid · "+g.Name;
         MinHeight=folded?58:GridSteps.MinHeight;MaxHeight=folded?58:double.PositiveInfinity;
         peekHeightApplied=PeekExpanded;
         Height=folded?58:desiredHeight;

@@ -86,7 +86,7 @@ public partial class App : Application
             try{dpi=(int)Math.Round(96*VisualTreeHelper.GetDpi(Board).DpiScaleX);}catch(Exception){}
             var version=typeof(App).Assembly.GetName().Version;
             var os=Environment.OSVersion.Version;
-            AppLog.Info($"启动 Rd桌面整理 {version?.ToString(3) ?? "1.4.3"} | Windows {os.Major}.{os.Minor}.{os.Build} | {System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture} | DPI {dpi} | 启动模式：{mode}");
+            AppLog.Info($"启动 RD-Grid {version?.ToString(3) ?? "1.4.4"} | Windows {os.Major}.{os.Minor}.{os.Build} | {System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture} | DPI {dpi} | 启动模式：{mode}");
             AppLog.Info($"外观：主题 {State.Look.Theme}，材质 {State.Look.Material}，圆角 {State.Look.Radius}，不透明度 {State.Look.Transparency}");
             if(widgetsMode) ShowWidgets(); else Board.Show();
             ApplyVisibility();SyncLoose();
@@ -107,7 +107,7 @@ public partial class App : Application
                 try
                 {
                     File.WriteAllText(Path.Combine(folder,"last-crash.log"),
-                        $"{DateTimeOffset.Now:O}  Rd桌面整理 {typeof(App).Assembly.GetName().Version}\n{fault.ExceptionObject}");
+                        $"{DateTimeOffset.Now:O}  RD-Grid {typeof(App).Assembly.GetName().Version}\n{fault.ExceptionObject}");
                 }
                 catch(Exception){ /* Do not block desktop recovery if the log cannot be written. */ }
                 ApplyVisibility(true);
@@ -116,7 +116,7 @@ public partial class App : Application
         catch(Exception ex)
         {
             AppLog.Error("启动失败",ex);
-            MessageBox.Show("Rd桌面整理启动失败\n"+ex.Message);Shutdown(1);
+            MessageBox.Show("RD-Grid启动失败\n"+ex.Message);Shutdown(1);
         }
     }
     void SetupTray()
@@ -147,10 +147,10 @@ public partial class App : Application
         };
         menu.Items.Add(icons);
         menu.Items.Add(new Forms.ToolStripSeparator());
-        menu.Items.Add("退出 Rd桌面整理",null,(_,_)=>Quit());
+        menu.Items.Add("退出 RD-Grid",null,(_,_)=>Quit());
         using var stream=GetResourceStream(new Uri("pack://application:,,,/GridDesk.ico")).Stream;
         appIcon=new System.Drawing.Icon(stream,32,32);
-        tray=new Forms.NotifyIcon{Text="Rd桌面整理（Raymondaix） · 双击打开管理窗口",Icon=appIcon,Visible=true,ContextMenuStrip=menu};
+        tray=new Forms.NotifyIcon{Text="RD-Grid · 双击打开管理窗口",Icon=appIcon,Visible=true,ContextMenuStrip=menu};
         tray.DoubleClick+=(_,_)=>ShowBoard();
     }
     internal void Watch()

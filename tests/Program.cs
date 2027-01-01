@@ -20,7 +20,8 @@ var nsi=Repo("../installer/RdDesk.nsi");
 Check(nsi.Contains("${AtLeastWin10}") && nsi.Contains("${AtLeastBuild} 14393") && nsi.Contains("${RunningX64}") && nsi.Contains("${AndIfNot} ${IsServerOS}")
     && !nsi.Contains("AtLeastWin11") && !nsi.Contains("22621") && nsi.Contains("Windows 10 1607 x64（内部版本 14393）") && !nsi.Contains("仅支持 Windows 11"),"installer accepts Windows 10 1607 x64 and later");
 var csproj=Repo("../src/GridDesk.csproj");
-Check(csproj.Contains("<TargetFramework>net10.0-windows10.0.22621.0</TargetFramework>") && csproj.Contains("<SupportedOSPlatformVersion>10.0.14393.0</SupportedOSPlatformVersion>") && csproj.Contains("<Version>1.4.3</Version>"),"keep 22621 target with 14393 minimum and version 1.4.3");
+Check(csproj.Contains("<TargetFramework>net10.0-windows10.0.22621.0</TargetFramework>") && csproj.Contains("<SupportedOSPlatformVersion>10.0.14393.0</SupportedOSPlatformVersion>") && csproj.Contains("<Version>1.4.4</Version>") && csproj.Contains("<IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>"),"keep 22621 target with 14393 minimum and version 1.4.4 without source revision suffix");
+Check(csproj.Contains("<AssemblyName>RD-Grid</AssemblyName>") && csproj.Contains("<Product>RD-Grid</Product>") && csproj.Contains("<AssemblyTitle>RD-Grid</AssemblyTitle>") && csproj.Contains("<RootNamespace>GridDesk</RootNamespace>") && csproj.Contains("<Company>RaymonDaiX</Company>"),"product identity is RD-Grid with separate author signature and GridDesk namespace");
 var glass=Repo("../src/GlassLayer.cs");
 Check(glass.Contains("[SupportedOSPlatform(\"windows10.0.22000.0\")]") && glass.Contains("SetRadius(float") && glass.Contains("Resize(w,h,radius)"),"glass layer marked Windows 11 only and resyncs size and radius on every show");
 var effects=Repo("../src/WindowEffects.cs");
@@ -30,7 +31,12 @@ var cardSource=Repo("../src/Card.cs");
 var looseSource=Repo("../src/Loose.cs");
 var dragData=Repo("../src/DragData.cs");
 var dropSource=Repo("../src/DesktopDrop.cs");
-Check(nsi.Contains("!define APP_VERSION \"1.4.3\"") && nsi.Contains("!define APP_VERSION_QUAD \"1.4.3.0\""),"installer version matches 1.4.3");
+Check(nsi.Contains("!define APP_VERSION \"1.4.4\"") && nsi.Contains("!define APP_VERSION_QUAD \"1.4.4.0\""),"installer version matches 1.4.4");
+Check(nsi.Contains("!define APP_NAME \"RD-Grid\"") && nsi.Contains("!define APP_EXE \"RD-Grid.exe\"") && nsi.Contains("!define PAYLOAD_FILE \"..\\RD-Grid.exe\"") && nsi.Contains("!define DISPLAY_NAME \"RD-Grid\"") && nsi.Contains("!define SHORTCUT_NAME \"RD-Grid\"") && nsi.Contains("RD-Grid-${APP_VERSION}-x64-Setup.exe") && nsi.Contains("Programs\\Raymondaix\\${INSTALL_SUBDIR}") && nsi.Contains("!define INSTALL_SUBDIR \"RdDesktop\"") && nsi.Contains("!define UNINST_KEY \"GridDesk\"") && nsi.Contains("!define RUN_VALUE \"GridDesk\""),"installer uses RD-Grid names, 1.4.4 and compatible install path and keys");
+Check(nsi.Contains("!define LEGACY_APP_EXE \"Rd桌面整理.exe\"") && nsi.Contains("check_legacy_autostart") && nsi.Contains("CleanupLegacy") && nsi.Contains("!define LEGACY_SHORTCUT_NAME") && nsi.Contains("InstallLocation"),"installer migrates verified legacy startup and shortcuts only for the same install");
+Check(nsi.Contains("!define LEGACY_DISPLAY_NAME \"Rd桌面整理\"") && nsi.Contains("!define LEGACY_DISPLAY_NAME \"Rd桌面整理 测试版\"") && nsi.Contains("ReadRegStr $2 HKCU \"${UNINST_ROOT}\\${UNINST_KEY}\" \"DisplayName\"") && nsi.Contains("ReadRegStr $3 HKCU \"${UNINST_ROOT}\\${UNINST_KEY}\" \"DisplayIcon\"") && nsi.Contains("${AndIf} $3 == \"$INSTDIR\\${LEGACY_APP_EXE},0\""),"legacy upgrade requires exact 1.4.3 display name and icon");
+Check(nsi.Contains("GetDLLVersion \"$INSTDIR\\${LEGACY_APP_EXE}\" $0 $1") && nsi.Contains("IfErrors legacy_exe_keep") && nsi.Contains("${If} $2 == 1") && nsi.Contains("${AndIf} $3 == 4"),"legacy executable is deleted only after version 1.4.x verification");
+Check(nsi.Contains("StrCpy $R2 \"$DESKTOP\\${SHORTCUT_NAME}.lnk\"") && nsi.Contains("${If} $R4 == \"0\"") && nsi.Contains("${AndIf} $R5 == \"1\""),"same-version reinstall preserves checked desktop shortcut");
 Check(dragData.Contains("DataFormats.FileDrop") && dragData.Contains("DesktopDragFormats.PreferredDropEffect") && dragData.Contains("new MemoryStream(DragPayload.PreferredDropEffectBytes())"),
     "drag payload publishes standard FileDrop/CF_HDROP with copy-only preferred drop effect");
 Check(looseSource.Contains("DragData.Create(path,(DesktopDragFormats.Loose,path))") && looseSource.Contains("DragDrop.DoDragDrop(this,data,DragDropEffects.Copy)")

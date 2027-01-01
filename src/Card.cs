@@ -186,7 +186,7 @@ internal sealed class Card : Border
             Heading("当前分格"),Option("编辑分格",()=>app.Edit(owner,section),"edit"),sort,
             Option(IsFolded?"展开分格":"折叠分格",Toggle,IsFolded?"down":"min"));
         if(app.State.Groups.Count>1)menu.Items.Add(Option("移除分格",()=>app.Delete(owner,section),"remove",true));
-        menu.Items.Add(Heading("Rd桌面整理"));
+        menu.Items.Add(Heading("RD-Grid"));
         menu.Items.Add(Option("新建分格",()=>app.Edit(owner),"custom"));
         menu.Items.Add(Option("全局外观",()=>app.Customize(owner),"palette"));
         if(widget)menu.Items.Add(Option("管理桌面",app.ShowBoard,"desktop"));

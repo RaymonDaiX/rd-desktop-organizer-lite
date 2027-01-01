@@ -8,12 +8,13 @@
     <UseWindowsForms>true</UseWindowsForms>
     <Nullable>enable</Nullable>
     <ApplicationIcon>GridDesk.ico</ApplicationIcon>
-    <AssemblyName>GridDesk</AssemblyName>
+    <AssemblyName>RD-Grid</AssemblyName>
     <RootNamespace>GridDesk</RootNamespace>
-    <Product>Rd桌面整理（Raymondaix）</Product>
-    <AssemblyTitle>Rd桌面整理（Raymondaix）</AssemblyTitle>
-    <Company>Raymondaix</Company>
-    <Version>1.4.3</Version>
+    <Product>RD-Grid</Product>
+    <AssemblyTitle>RD-Grid</AssemblyTitle>
+    <Company>RaymonDaiX</Company>
+    <Version>1.4.4</Version>
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
   </PropertyGroup>
   <ItemGroup><Resource Include="GridDesk.ico"/></ItemGroup>
   <ItemGroup Condition="'$(Configuration)' != 'Debug'">

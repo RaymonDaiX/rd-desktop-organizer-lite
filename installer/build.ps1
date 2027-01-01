@@ -3,7 +3,7 @@ param([string]$Compiler)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $nsi = Join-Path $PSScriptRoot 'RdDesk.nsi'
-$exe = Join-Path $root 'Rd桌面整理.exe'
+$exe = Join-Path $root 'RD-Grid.exe'
 $dist = Join-Path $root 'dist'
 
 if (-not (Test-Path -LiteralPath $nsi -PathType Leaf)) { throw "找不到脚本：$nsi" }
@@ -45,11 +45,29 @@ Push-Location -LiteralPath $PSScriptRoot
 try {
     & $makensis '/V3' '/INPUTCHARSET' 'UTF8' $nsi
     if ($LASTEXITCODE -ne 0) { throw "NSIS 编译失败，退出码 $LASTEXITCODE" }
-    $setup = Join-Path $dist "RdDesktop-$scriptVersion-x64-Setup.exe"
+    $setup = Join-Path $dist "RD-Grid-$scriptVersion-x64-Setup.exe"
     if (-not (Test-Path -LiteralPath $setup -PathType Leaf)) { throw "找不到安装包：$setup" }
-    $hash = (Get-FileHash -LiteralPath $setup -Algorithm SHA256).Hash.ToUpperInvariant()
-    [System.IO.File]::WriteAllText("$setup.sha256", "$hash  $(Split-Path -Leaf $setup)", [System.Text.Encoding]::ASCII)
-    Get-Item -LiteralPath $setup, "$setup.sha256" | Select-Object FullName, Length, LastWriteTime
+
+    $portable = Join-Path $dist "RD-Grid-$scriptVersion-x64-Portable.zip"
+    if (Test-Path -LiteralPath $portable) { Remove-Item -LiteralPath $portable -Force }
+    Add-Type -AssemblyName System.IO.Compression
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $archive = [System.IO.Compression.ZipFile]::Open($portable, [System.IO.Compression.ZipArchiveMode]::Create)
+    try {
+        foreach ($name in @('RD-Grid.exe', '使用说明.md', 'LICENSE')) {
+            $source = Join-Path $root $name
+            if (-not (Test-Path -LiteralPath $source -PathType Leaf)) { throw "找不到便携版文件：$source" }
+            [System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($archive, $source, $name, [System.IO.Compression.CompressionLevel]::Optimal) | Out-Null
+        }
+    } finally {
+        $archive.Dispose()
+    }
+
+    foreach ($file in @($setup, $portable)) {
+        $hash = (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToUpperInvariant()
+        [System.IO.File]::WriteAllText("$file.sha256", "$hash  $(Split-Path -Leaf $file)", [System.Text.Encoding]::ASCII)
+    }
+    Get-Item -LiteralPath $setup, "$setup.sha256", $portable, "$portable.sha256" | Select-Object FullName, Length, LastWriteTime
 } finally {
     Pop-Location
 }

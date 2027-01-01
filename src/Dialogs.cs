@@ -9,7 +9,7 @@ internal class PanelWindow:Window
     protected PanelWindow(string title,string subtitle,int width,string ok)
     {
         Style=(Style)Application.Current.FindResource(typeof(Window));
-        Title=title+" · Rd桌面整理";WindowStartupLocation=WindowStartupLocation.CenterOwner;
+        Title=title+" · RD-Grid";WindowStartupLocation=WindowStartupLocation.CenterOwner;
         WindowStyle=WindowStyle.None;ResizeMode=ResizeMode.NoResize;ShowInTaskbar=false;
         Width=width;SizeToContent=SizeToContent.Height;AllowsTransparency=true;Background=Brushes.Transparent;
         var root=new StackPanel();
