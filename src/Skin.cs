@@ -9,7 +9,7 @@ internal static class Skin
         Danger=new(), Edge=new(), Badge=new(), ReadableAccent=new(),Track=new();
     public static readonly SolidColorBrush[] Marks=Ui.Colors.Select(_=>new SolidColorBrush()).ToArray();
     public static bool IsDark{get;private set;}
-    static (bool dark,bool black,string accent)? current;
+    static (bool dark,bool black,string accent,bool border)? current;
     internal static bool SystemIsDark()
     {
         try{return Registry.GetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize","AppsUseLightTheme",1) is 0;}
@@ -26,14 +26,15 @@ internal static class Skin
     public static void Apply(Appearance look,bool? darkSystem=null)
     {
         bool dark=look.Theme=="Dark" || look.Theme=="System" && (darkSystem??SystemIsDark());
-        if(current==(dark,look.Black,look.Accent))return;
-        current=(dark,look.Black,look.Accent);IsDark=dark;
+        if(current==(dark,look.Black,look.Accent,look.GlassBorder))return;
+        current=(dark,look.Black,look.Accent,look.GlassBorder);IsDark=dark;
         bool black=dark && look.Black;
         void Set(SolidColorBrush brush,string light,string deep)=>brush.Color=Ink(dark?deep:light).Color;
         Set(Text,"#192235","#F4F5F7");Set(Secondary,"#425067","#DBDDE2");Set(Muted,"#66738A","#AFB4BF");
         Set(Canvas,"#F3F5F9",black?"#060709":"#1E2025");Set(Panel,"#FFFFFF",black?"#131416":"#292C32");
         Set(Field,"#F1F3F8",black?"#222327":"#363940");Set(Line,"#DEE3EC",black?"#303136":"#40434B");
-        Set(Edge,"#90FFFFFF","#35FFFFFF");Set(Badge,"#B9FFFFFF","#45000000");Set(Track,"#DCE1EA","#50535B");
+        Set(Edge,"#68FFFFFF","#24FFFFFF");if(!look.GlassBorder)Edge.Color=System.Windows.Media.Colors.Transparent;
+        Set(Badge,"#B9FFFFFF","#45000000");Set(Track,"#DCE1EA","#50535B");
         Set(Danger,"#C73746","#FF8D92");
         Accent.Color=Ink(look.Accent).Color;
         OnAccent.Color=Contrast(Accent.Color);
@@ -43,7 +44,7 @@ internal static class Skin
         var res=Application.Current.Resources;
         void Put(string key,SolidColorBrush b)=>res[key]=b.Clone();
         Put("Text",Text);Put("Secondary",Secondary);Put("Muted",Muted);Put("Panel",Panel);Put("Canvas",Canvas);
-        Put("Field",Field);Put("Line",Line);Put("Accent",Accent);Put("Highlight",Highlight);Put("Track",Track);
+        Put("Field",Field);Put("Line",Line);Put("Edge",Edge);Put("Accent",Accent);Put("Highlight",Highlight);Put("Track",Track);
         foreach(var (key,opacity) in new[]{("Hover",.13),("Focus",.23),("Press",.30)})
             res[key]=new SolidColorBrush(Accent.Color){Opacity=opacity};
     }

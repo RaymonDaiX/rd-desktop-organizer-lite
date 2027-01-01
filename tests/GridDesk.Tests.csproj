@@ -6,12 +6,17 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="../src/AppIdentity.cs" Link="AppIdentity.cs"/>
+    <Compile Include="../src/AppOrigin.cs" Link="AppOrigin.cs"/>
+    <Compile Include="../src/AppLog.cs" Link="AppLog.cs"/>
     <Compile Include="../src/AppTitles.cs" Link="AppTitles.cs"/>
     <Compile Include="../src/DesktopFiles.cs" Link="DesktopFiles.cs"/>
+    <Compile Include="../src/DesktopDrop.cs" Link="DesktopDrop.cs"/>
+    <Compile Include="../src/DragPayload.cs" Link="DragPayload.cs"/>
     <Compile Include="../src/GridSteps.cs" Link="GridSteps.cs"/>
+    <Compile Include="../src/LoosePlacement.cs" Link="LoosePlacement.cs"/>
     <Compile Include="../src/Magnet.cs" Link="Magnet.cs"/>
     <Compile Include="../src/Layout.cs" Link="Layout.cs"/>
+    <Compile Include="../src/RdDockSync.cs" Link="RdDockSync.cs"/>
     <Compile Include="../src/SortRules.cs" Link="SortRules.cs"/>
   </ItemGroup>
 </Project>

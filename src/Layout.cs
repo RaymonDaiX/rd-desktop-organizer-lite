@@ -6,6 +6,7 @@ internal sealed class Section
 {
     public string Id { get; set; } = Guid.NewGuid().ToString("N");
     public string Name { get; set; } = "新分格";
+    public string Kind { get; set; } = "custom";
     public int Color { get; set; }
     public bool Folded { get; set; }
     public List<string> Paths { get; set; } = [];
@@ -15,18 +16,18 @@ internal sealed class Section
     public double H { get; set; } = 310;
 }
 
-internal sealed record Appearance(int Transparency=44,int Radius=18,int FolderColor=0,string Picture="",
-    string Material="Acrylic",string Theme="System",string Accent="#FF943F",string Tone="Neutral",bool Black=false)
+internal sealed record Appearance(int Transparency=48,int Radius=20,int FolderColor=0,string Picture="",
+    string Material="Acrylic",string Theme="System",string Accent="#FF943F",string Tone="Neutral",bool Black=false,bool HoverExpand=true,bool RedrawWindows=true,bool RedrawThirdParty=true,bool GlassBorder=true)
 {
     public bool Frost=>Material is "Acrylic" or "Frosted";
     public Appearance Validated()=>this with {
+        Transparency=Math.Clamp(Transparency,15,85),
         Material=Material is "Acrylic" or "Frosted" or "Clear" or "Solid"?Material:"Acrylic",
         Theme=Theme is "Light" or "Dark" or "System"?Theme:"System",
         Accent=Accent is {Length:7} && Accent[0]=='#' && Accent.Skip(1).All(Uri.IsHexDigit)?Accent.ToUpperInvariant():"#FF943F",
         Tone=Tone is "Neutral" or "Cool" or "Warm" or "Accent"?Tone:"Neutral"
     };
 }
-
 internal sealed class Layout
 {
     public List<Section> Groups { get; set; } = [];
@@ -42,6 +43,10 @@ internal sealed class Layout
         Environment.GetFolderPath(Environment.SpecialFolder.CommonDesktopDirectory)
     }.Where(Directory.Exists).Distinct(Same).ToArray();
 
+    static readonly (string kind, string name, int color)[] Defaults = [
+        ("ai","AI 工具",0), ("art","设计创作",1), ("apps","日常应用",2),
+        ("folder","文件夹",3), ("docs","桌面文件",4), ("play","影音游戏",5)
+    ];
     public static string Title(string path)
     {
         var ext = Path.GetExtension(path).ToLowerInvariant();
@@ -49,10 +54,21 @@ internal sealed class Layout
             ? AppTitles.Shorten(Path.GetFileNameWithoutExtension(path)) : Path.GetFileName(path);
     }
 
+    public static string Classify(string path)
+    {
+        var type = SortRules.Category(path, Directory.Exists(path));
+        if (type == "文件夹") return "folder";
+        if (type != "应用") return "docs";
+        var name = Path.GetFileNameWithoutExtension(path);
+        bool Matches(params string[] keys) => keys.Any(k => name.Contains(k,StringComparison.OrdinalIgnoreCase));
+        if (Matches("ChatGPT","Claude","Codex","Copilot","豆包","Gemini","Antigravity","千问","DeepSeek","WorkBuddy","LM Studio","Google Flow","Flova","Kimi","Cursor","Trae","Ollama")) return "ai";
+        if (Matches("设计","超绘","像素蛋糕","剪映","3ds Max","Blender","D5 ","AutoCAD","Sketch","LayOut","ArtCraft","FilmCraft","Adobe","Photoshop","Figma","Upscayl","Cinema 4D","DaVinci","Illustrator","Rhino","Revit","Enscape")) return "art";
+        if (Matches("Steam","音乐","游戏","短剧","加速器","Discord","OBS Studio","玩家","Epic Games","视频","哔哩","Spotify","VLC","PotPlayer")) return "play";
+        return "apps";
+    }
+
     public IEnumerable<string> All => Groups.SelectMany(g=>g.Paths);
     public static bool OnDesktop(string path) => Roots.Contains(Path.GetDirectoryName(path) ?? "",Same);
-
-    // 仅在用户主动刷新或开启桌面显示时调用；只发现未归类项目，不分类也不创建分格。
     public static IEnumerable<string> Scan()
     {
         foreach(var root in Roots)
@@ -66,14 +82,32 @@ internal sealed class Layout
         }
     }
 
-    public bool DiscoverDesktop() => Discover(Scan());
+    public void Organize(IEnumerable<string> paths)
+    {
+        var files = paths.Except(Loose,Same).Distinct(Same).OrderBy(Title,StringComparer.CurrentCultureIgnoreCase).ToList();
+        Groups = Defaults.Select(d=>new Section {Kind=d.kind,Name=d.name,Color=d.color}).ToList();
+        Hidden.Clear();
+        foreach (var path in files) Place(path);
+    }
 
+    void Place(string path)
+    {
+        var kind = Classify(path);
+        var group = Groups.FirstOrDefault(g=>g.Kind==kind) ?? Groups.FirstOrDefault(g=>g.Kind=="docs") ?? Groups.First();
+        group.Paths.Add(path);
+    }
+
+    public bool Sync()
+    {
+        if(Groups.Count==0) { Organize(Scan()); return true; }
+        return Discover(Scan());
+    }
     public bool Discover(IEnumerable<string> entries)
     {
         var seen = new HashSet<string>(All.Concat(Hidden).Concat(Loose),Same);
         bool changed = false;
         foreach(var path in entries)
-            if(!string.IsNullOrWhiteSpace(path) && seen.Add(path)) { Loose.Add(path); changed=true; }
+            if(seen.Add(path)) { Loose.Add(path); changed=true; }
         return changed;
     }
 
@@ -124,12 +158,20 @@ internal sealed class Storage(string folder)
         if(state.Loose==null || state.Positions==null || state.Groups==null || state.Hidden==null || state.Groups.Any(g=>g==null || g.Paths==null || string.IsNullOrWhiteSpace(g.Name)
             || g.Color is <0 or >5 || g.Paths.Any(p=>!Path.IsPathFullyQualified(p))) || state.Groups.Select(g=>g.Id).Distinct().Count()!=state.Groups.Count)
             throw new InvalidDataException();
-        if(state.Look==null || state.Look.Radius is <0 or >32 || state.Look.Transparency is <0 or >85 || state.Look.FolderColor is <0 or >5) state.Look=new();
+        if(state.Look==null || state.Look.Radius is <0 or >32 || state.Look.Transparency is <0 or >100 || state.Look.FolderColor is <0 or >5) state.Look=new();
         using var source=JsonDocument.Parse(json);
         // Before 1.3, Frost was the only material switch.
         if(source.RootElement.TryGetProperty("Look",out var look) && look.ValueKind==JsonValueKind.Object &&
            !look.TryGetProperty("Material",out _) && look.TryGetProperty("Frost",out var frost) && frost.ValueKind==JsonValueKind.False)
             state.Look=state.Look with{Material="Clear"};
+        // Layouts saved before 1.4 default to the new hover-expand behaviour.
+        if(source.RootElement.TryGetProperty("Look",out var savedLook) && savedLook.ValueKind==JsonValueKind.Object &&
+           !savedLook.TryGetProperty("HoverExpand",out _))
+            state.Look=state.Look with{HoverExpand=true};
+        // Older layouts predate the 1px glass border switch and default it on.
+        if(source.RootElement.TryGetProperty("Look",out var borderLook) && borderLook.ValueKind==JsonValueKind.Object &&
+           !borderLook.TryGetProperty("GlassBorder",out _))
+            state.Look=state.Look with{GlassBorder=true};
         state.Look=state.Look.Validated();
         return state;
     }

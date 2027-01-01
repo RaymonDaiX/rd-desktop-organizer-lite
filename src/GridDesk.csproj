@@ -2,20 +2,18 @@
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
     <TargetFramework>net10.0-windows10.0.22621.0</TargetFramework>
+    <SupportedOSPlatformVersion>10.0.14393.0</SupportedOSPlatformVersion>
+    <EnableNETAnalyzers>true</EnableNETAnalyzers>
     <UseWPF>true</UseWPF>
     <UseWindowsForms>true</UseWindowsForms>
     <Nullable>enable</Nullable>
     <ApplicationIcon>GridDesk.ico</ApplicationIcon>
     <AssemblyName>GridDesk</AssemblyName>
     <RootNamespace>GridDesk</RootNamespace>
-    <Product>Rd桌面整理 · 开源基础版（RaymonDaiX）</Product>
-    <AssemblyTitle>Rd桌面整理 · 开源基础版（RaymonDaiX）</AssemblyTitle>
-    <Company>RaymonDaiX</Company>
-    <Authors>RaymonDaiX</Authors>
-    <Description>Rd桌面整理 开源基础版 · 作者：RaymonDaiX · 邮箱：Raymondaix@outlook.com</Description>
-    <Copyright>Copyright (c) 2026 RaymonDaiX</Copyright>
-    <PackageLicenseExpression>MIT</PackageLicenseExpression>
-    <Version>1.0.0</Version>
+    <Product>Rd桌面整理（Raymondaix）</Product>
+    <AssemblyTitle>Rd桌面整理（Raymondaix）</AssemblyTitle>
+    <Company>Raymondaix</Company>
+    <Version>1.4.3</Version>
   </PropertyGroup>
   <ItemGroup><Resource Include="GridDesk.ico"/></ItemGroup>
   <ItemGroup Condition="'$(Configuration)' != 'Debug'">

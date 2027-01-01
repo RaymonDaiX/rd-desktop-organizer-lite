@@ -84,7 +84,7 @@ internal sealed class SectionDialog:PanelWindow
         {
             ColorIndex=i;
             preview.Background=Ink("#10"+Ui.Colors[i][1..]);mark.Background=Ink("#1B"+Ui.Colors[i][1..]);
-            mark.Child=Ui.Icon("custom",23,Ink(Ui.Colors[i]));
+            mark.Child=Ui.Icon(g?.Kind??"custom",23,Ink(Ui.Colors[i]));
         }
         Update(ColorIndex);name.MaxWidth=255;
         input=Input("分格名称",name.Text,24);

@@ -71,3 +71,25 @@ internal static class Magnet
         };
     }
 }
+
+// Pure physical-pixel drag math shared by direct header dragging and regression tests.
+internal static class DragBox
+{
+    public static Box Move(Box start, int dx, int dy) =>
+        new(start.L + dx, start.T + dy, start.R + dx, start.B + dy);
+
+    public static Box Compute(Box start, int startX, int startY, int currentX, int currentY,
+        bool snap, Box work, IEnumerable<Box> peers, int gap, int threshold)
+    {
+        var proposed = Move(start, currentX - startX, currentY - startY);
+        return snap ? Magnet.Snap(proposed, work, peers, gap, threshold) : proposed;
+    }
+
+    // dpiScale is physical pixels per DIP: 1.0 at 100%, 1.25 at 125%, 1.5 at 150%, 2.0 at 200%.
+    public static (double X, double Y) ToDip(int physicalX, int physicalY, double dpiScaleX, double dpiScaleY)
+    {
+        if (!(dpiScaleX > 0)) dpiScaleX = 1;
+        if (!(dpiScaleY > 0)) dpiScaleY = 1;
+        return (physicalX / dpiScaleX, physicalY / dpiScaleY);
+    }
+}

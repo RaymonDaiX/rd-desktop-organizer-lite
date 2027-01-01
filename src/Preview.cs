@@ -8,6 +8,22 @@ internal static class Preview
     [DllImport("user32.dll")] static extern bool SetWindowPos(nint h,nint after,int x,int y,int w,int height,uint flags);
     [DllImport("user32.dll")] static extern nint SendMessage(nint h,int msg,nint p,ref Box proposed);
     [DllImport("user32.dll")] static extern bool GetWindowRect(nint hwnd,out Box box);
+    [DllImport("user32.dll")] static extern bool SetCursorPos(int x,int y);
+    [DllImport("user32.dll")] static extern void mouse_event(uint flags,uint dx,uint dy,uint data,nint extra);
+    [DllImport("user32.dll")] static extern void keybd_event(byte key,byte scan,uint flags,nint extra);
+    const uint MouseLeftDown=0x0002,MouseLeftUp=0x0004,KeyUp=0x0002;
+    const byte VkShift=0x10;
+    [DllImport("user32.dll",EntryPoint="GetWindowLongW")]static extern int ReadStyle(nint hwnd,int index);
+    static bool ToolStyle(Window window)=>(ReadStyle(new WindowInteropHelper(window).Handle,-20)&0x40080)==0x80;
+    static byte[] Pixels(FrameworkElement v)
+    {
+        v.UpdateLayout();
+        var bitmap=new RenderTargetBitmap((int)Math.Ceiling(v.ActualWidth),(int)Math.Ceiling(v.ActualHeight),96,96,PixelFormats.Pbgra32);
+        bitmap.Render(v);
+        var bytes=new byte[bitmap.PixelWidth*bitmap.PixelHeight*4];
+        bitmap.CopyPixels(bytes,bitmap.PixelWidth*4,0);
+        return bytes;
+    }
     static IEnumerable<T> Find<T>(DependencyObject parent) where T:DependencyObject
     {
         for(int i=0;i<VisualTreeHelper.GetChildrenCount(parent);i++)
@@ -36,18 +52,19 @@ internal static class Preview
             File.WriteAllText(report,"");
             await System.Threading.Tasks.Task.Delay(1900);
             var board=app.Board;
-            Check(app.State.Groups.Count==0 && board.BoardGrid.Children.Count==0,"first launch starts without scanning, classifying or creating sections");
-            if(app.State.Groups.Count==0)
-                app.Change(()=>{
-                    string[] names=["工作项目","设计素材","常用工具","资料文档","临时文件","影音娱乐"];
-                    for(int i=0;i<names.Length;i++) app.State.Groups.Add(new Section{Name=names[i],Color=i});
-                });
             Capture(board,"preview.png");
-            var samplePath=Path.GetFullPath("preview.png");
-            if(!app.State.Groups[0].Paths.Contains(samplePath))
-                app.Change(()=>app.State.Move([samplePath],app.State.Groups[0]));
+            app.Live(app.State.Look with {Theme="Light"});
+            await System.Threading.Tasks.Task.Delay(120);
+            Capture(board,"dashboard-light.png");
+            app.Live(app.State.Look);app.EndPreview();
             var original=Storage.Encode(app.State);
-            Check(board.BoardGrid.Children.Count==6,"render dashboard with manually created sections");
+            Check(board.BoardGrid.Children.Count==6,"render dashboard");
+            void Nav(int index)=>board.NavList.Children.OfType<Button>().ElementAt(index).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Nav(1);await System.Threading.Tasks.Task.Delay(120);
+            Check(board.BoardGrid.Children.Count==1,"sidebar filter");
+            Capture(board,"focused.png");
+            Nav(0);await System.Threading.Tasks.Task.Delay(120);
+            Check(board.BoardGrid.Children.Count==6,"sidebar all items");
             var path=app.State.All.FirstOrDefault()??Path.GetFullPath("example.txt");
             var group=app.State.Groups.Last(g=>!g.Paths.Contains(path));
             var card=(Card)board.BoardGrid.Children[app.State.Groups.IndexOf(group)];
@@ -76,6 +93,7 @@ internal static class Preview
             await System.Threading.Tasks.Task.Delay(480);
             var widgets=Application.Current.Windows.OfType<Widget>().ToArray();
             Check(widgets.Length==6 && widgets.All(w=>w.IsVisible && w.ActualHeight>=160),"switch to six widgets");
+            Check(widgets.All(ToolStyle),"widgets are WS_EX_TOOLWINDOW without WS_EX_APPWINDOW");
             var widget=widgets.Single(w=>w.Section==app.State.Groups[0]);
             GetWindowRect(new WindowInteropHelper(widget).Handle,out var prior);
             var proposed=new Box(prior.L+7,prior.T+6,prior.R+7,prior.B+6);
@@ -85,6 +103,34 @@ internal static class Preview
             var modes=new AppearanceDialog(app){Owner=widget};
             modes.Show();
             await System.Threading.Tasks.Task.Delay(125);
+            var win=new ShellIconView(32,app.CurrentAppearance);
+            var third=new ShellIconView(32,app.CurrentAppearance);
+            var doc=new ShellIconView(32,app.CurrentAppearance);
+            var fixture=BitmapSource.Create(2,2,96,96,PixelFormats.Bgra32,null,Enumerable.Repeat((byte)255,16).ToArray(),8);
+            win.Complete(fixture,AppOrigin.Windows);
+            doc.Complete(fixture,AppOrigin.Other);
+            Click(modes,"第三方应用");
+            third.Restyle(modes.Value);third.Complete(fixture,AppOrigin.ThirdParty);
+            win.Restyle(modes.Value);doc.Restyle(modes.Value);
+            Check(modes.Value.RedrawWindows && !modes.Value.RedrawThirdParty && win.Children[0] is Grid && third.Children[0] is Image && doc.Children[0] is Grid,"independent third-party redraw including async completion");
+            Click(modes,"Windows 自带应用");Click(modes,"第三方应用");
+            win.Restyle(modes.Value);third.Restyle(modes.Value);
+            Check(!modes.Value.RedrawWindows && modes.Value.RedrawThirdParty && win.Children[0] is Image && third.Children[0] is Grid,"independent Windows redraw");
+            Click(modes,"第三方应用");
+            await System.Threading.Tasks.Task.Delay(120);
+            var liveShell=widgets.SelectMany(w=>Find<ShellIconView>(w)).ToArray();
+            Check(liveShell.Any(t=>t.Children[0] is Image),"switches update existing application tiles in place");
+            Click(modes,"恢复默认外观");
+            Check(liveShell.All(t=>t.Children[0] is Grid),"switches restore all redraws");
+            var directoryButton=widgets.SelectMany(w=>Find<Button>(w)).FirstOrDefault(b=>b.Tag is string dir && Directory.Exists(dir));
+            if(directoryButton!=null)
+            {
+                var priorPixels=Pixels(directoryButton);
+                Find<Button>(modes).Where(b=>b.Width==43 && b.Height==39).ElementAt(4).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                await System.Threading.Tasks.Task.Delay(110);
+                Check(directoryButton.IsLoaded && !Pixels(directoryButton).SequenceEqual(priorPixels),"live folder recolor in existing widget without replacing tile");
+                Click(modes,"恢复默认外观");
+            }
             Click(modes,"深色");Click(modes,"墨黑");Click(modes,"紫藤");Click(modes,"暖调");
             Click(modes,"毛玻璃");
             Check(modes.Value is {Black:true,Accent:"#A56AE4",Tone:"Warm",Material:"Frosted"} && Skin.IsDark && widgets.All(w=>w.Effects.Glass),"dark theme, palette, tone, frosted widgets");
@@ -103,12 +149,38 @@ internal static class Preview
             Check(!modes.Value.Frost && widgets.All(w=>!w.Effects.Glass),"click clear and update all six widgets");
             Click(modes,"清透面板");
             var sliders=Find<Slider>(modes).ToArray();
+            Check(sliders[0].Maximum==85 && sliders[0].Minimum==15 && sliders[0].Value==52,"GlassDock opacity scale and default");
+            foreach(var mode in new[]{"亚克力","毛玻璃","清透面板"})
+            {
+                Click(modes,mode);
+                foreach(int value in new[]{15,20,52,85})
+                {
+                    sliders[0].Value=value;
+                    double expected=mode switch{"亚克力"=>.10+.62*value/100,"毛玻璃"=>.22+.58*value/100,_=>.22+.50*value/100};
+                    Check(modes.Value.Transparency==100-value && widgets.All(w=>w.Opacity==1 && Math.Abs(((Card)w.Content).Background.Opacity-expected)<.00001) &&
+                        board.BoardGrid.Children.Cast<Card>().All(c=>Math.Abs(c.Background.Opacity-expected)<.00001),
+                        mode+" GlassDock opacity "+value);
+                }
+            }
+            Click(modes,"亚克力");sliders[0].Value=20;
+            Click(modes,"冷调");
+            Capture(modes,"glassdock-settings.png");
+            Click(modes,"恢复默认外观");
             sliders[0].Value=65;sliders[1].Value=26;
             for(int i=0;i<10;i++){Click(modes,"毛玻璃");Click(modes,"清透面板");}
-            Check(!modes.Value.Frost && modes.Value.Transparency==65 && modes.Value.Radius==26,"20 mode switches preserve custom transparency and radius");
+            Check(!modes.Value.Frost && modes.Value.Transparency==35 && modes.Value.Radius==26,"20 mode switches preserve custom transparency and radius");
             Capture(modes,"clear-panel.png");
             Click(modes,"恢复默认外观");Click(modes,"恢复默认外观");
             Check(modes.Value==new Appearance() && widgets.All(w=>w.Effects.Glass),"reset twice restores defaults and glass");
+            Check(modes.Value.GlassBorder && Skin.Edge.Color.A>0 && Find<Button>(modes).Any(b=>System.Windows.Automation.AutomationProperties.GetName(b)=="同步 RdDock"),"glass border switch and RdDock sync button available");
+            var borderCard=(Card)widgets.First(w=>w.Content is Card).Content;
+            var borderLayers=(Grid)borderCard.Child;
+            Check(borderLayers.Children[0] is Border p0 && p0.Margin==new Thickness(1) && borderLayers.Children[1] is Border t0 && t0.Margin==new Thickness(1),"glass layers keep a 1px border inset");
+            Click(modes,"玻璃微光描边 关闭");
+            Check(!modes.Value.GlassBorder && Skin.Edge.Color==System.Windows.Media.Colors.Transparent && widgets.All(w=>w.Effects.Glass) && ((SolidColorBrush)borderCard.BorderBrush).Color==System.Windows.Media.Colors.Transparent
+                && ((Border)borderLayers.Children[0]).Margin==new Thickness(0) && ((Border)borderLayers.Children[1]).Margin==new Thickness(0),"glass border off uses transparent edge and keeps host glass");
+            Click(modes,"玻璃微光描边 开启");
+            Check(modes.Value.GlassBorder && Skin.Edge.Color.A>0 && ((Border)borderLayers.Children[0]).Margin==new Thickness(1) && ((Border)borderLayers.Children[1]).Margin==new Thickness(1),"glass border on restores subtle 1px edge");
             modes.Close();
             void EditAppearance(params string[] clicks)
             {
@@ -122,6 +194,11 @@ internal static class Preview
                 if(error!=null)throw new InvalidOperationException("modal appearance edit",error);
             }
             var defaultLook=app.State.Look;
+            EditAppearance("Windows 自带应用","应用");
+            Check(!app.State.Look.RedrawWindows && app.State.Look.RedrawThirdParty,"save just one redraw option");
+            EditAppearance("第三方应用","Windows 自带应用","取消");
+            Check(!app.State.Look.RedrawWindows && app.State.Look.RedrawThirdParty,"cancel restores independent redraw options");
+            EditAppearance("恢复默认外观","应用");
             EditAppearance("浅色","清透面板","青碧","强调色","应用");
             Check(app.State.Look is {Theme:"Light",Tone:"Accent",Accent:"#21A4A6"} && !Skin.IsDark,"persist accent, tone and theme");
             Check(!app.State.Look.Frost && widgets.All(w=>!w.Effects.Glass),"apply clear mode from desktop dialog");
@@ -130,6 +207,90 @@ internal static class Preview
             Check(!app.State.Look.Frost && widgets.All(w=>!w.Effects.Glass),"cancel restores applied clear mode");
             EditAppearance("恢复默认外观","应用");
             Check(app.State.Look==defaultLook && widgets.All(w=>w.Effects.Glass),"apply restored defaults");
+
+            // Real pointer-captured header drag acceptance on this Windows build.
+            var dragPointer=System.Windows.Forms.Cursor.Position;
+            var dragWork=SystemParameters.WorkArea;
+            var dragOthers=widgets.Where(w=>w!=widget).ToArray();
+            double parkX=Math.Max(dragWork.Left+180+widget.ActualWidth+30,dragWork.Right-Math.Max(widget.ActualWidth,420)-20);
+            foreach(var w in dragOthers){w.Topmost=false;w.Left=parkX;w.Top=dragWork.Top+60;}
+            widget.Topmost=true;widget.Left=dragWork.Left+180;widget.Top=dragWork.Top+160;widget.Activate();
+            await System.Threading.Tasks.Task.Delay(180);
+            var dragHwnd=new WindowInteropHelper(widget).Handle;
+            var header=Find<DockPanel>((Card)widget.Content).First(d=>Math.Abs(d.Height-56)<0.1 && d.Cursor==Cursors.SizeAll);
+            async System.Threading.Tasks.Task<Box> RealDrag(double left,double top,int dx,int dy,bool shift)
+            {
+                widget.Left=left;widget.Top=top;widget.Topmost=true;widget.Activate();widget.UpdateLayout();
+                await System.Threading.Tasks.Task.Delay(170);
+                GetWindowRect(dragHwnd,out var origin);
+                var point=header.PointToScreen(new Point(header.ActualWidth*0.5,24));
+                int x=(int)Math.Round(point.X),y=(int)Math.Round(point.Y);
+                SetCursorPos(x,y);Mouse.Synchronize();
+                await System.Threading.Tasks.Task.Delay(140);
+                try
+                {
+                    if(shift){keybd_event(VkShift,0,0,0);await System.Threading.Tasks.Task.Delay(60);}
+                    mouse_event(MouseLeftDown,0,0,0,0);
+                    await System.Threading.Tasks.Task.Delay(70);
+                    for(int step=1;step<=4;step++)
+                    {
+                        SetCursorPos(x+dx*step/4,y+dy*step/4);
+                        await System.Threading.Tasks.Task.Delay(45);
+                    }
+                    mouse_event(MouseLeftUp,0,0,0,0);
+                    await System.Threading.Tasks.Task.Delay(155);
+                }
+                finally
+                {
+                    mouse_event(MouseLeftUp,0,0,0,0);
+                    if(shift)keybd_event(VkShift,0,KeyUp,0);
+                }
+                return origin;
+            }
+            GetWindowRect(dragHwnd,out var dragOrigin);
+            var clickPoint=header.PointToScreen(new Point(header.ActualWidth*0.5,24));
+            int clickX=(int)Math.Round(clickPoint.X),clickY=(int)Math.Round(clickPoint.Y);
+            SetCursorPos(clickX,clickY);Mouse.Synchronize();
+            await System.Threading.Tasks.Task.Delay(120);
+            mouse_event(MouseLeftDown,0,0,0,0);
+            await System.Threading.Tasks.Task.Delay(45);
+            mouse_event(MouseLeftUp,0,0,0,0);
+            await System.Threading.Tasks.Task.Delay(140);
+            GetWindowRect(dragHwnd,out var afterClick);
+            Check(afterClick==dragOrigin,"header press and release without movement keeps widget position");
+            await System.Threading.Tasks.Task.Delay(600);
+            double? oldSectionX=null,oldSectionY=null;
+            Box dragMoved=default;
+            for(int attempt=0;attempt<3;attempt++)
+            {
+                if(attempt>0)await System.Threading.Tasks.Task.Delay(650);
+                var beforeX=widget.Section.X;var beforeY=widget.Section.Y;
+                dragOrigin=await RealDrag(dragWork.Left+180,dragWork.Top+160,36,24,false);
+                GetWindowRect(dragHwnd,out dragMoved);
+                if(Math.Abs((dragMoved.L-dragOrigin.L)-36)<=1 && Math.Abs((dragMoved.T-dragOrigin.T)-24)<=1)
+                {
+                    oldSectionX=beforeX;oldSectionY=beforeY;break;
+                }
+            }
+            Check(Math.Abs((dragMoved.L-dragOrigin.L)-36)<=1 && Math.Abs((dragMoved.T-dragOrigin.T)-24)<=1,
+                $"header drag moves widget by physical delta {dragMoved.L-dragOrigin.L},{dragMoved.T-dragOrigin.T}");
+            Check(Math.Abs((widget.Section.X??double.NaN)-widget.Left)<0.75 && Math.Abs((widget.Section.Y??double.NaN)-widget.Top)<0.75
+                && (widget.Section.X!=oldSectionX || widget.Section.Y!=oldSectionY),
+                $"header drag updates Section.X/Y ({widget.Section.X:0.#},{widget.Section.Y:0.#})");
+            // Near the work-area edge, Shift must pause magnet snapping during direct drag.
+            Box shiftOrigin=default,shiftMoved=default;
+            for(int attempt=0;attempt<3;attempt++)
+            {
+                if(attempt>0)await System.Threading.Tasks.Task.Delay(650);
+                shiftOrigin=await RealDrag(dragWork.Left+5,dragWork.Top+160,4,24,true);
+                GetWindowRect(dragHwnd,out shiftMoved);
+                if(Math.Abs((shiftMoved.L-shiftOrigin.L)-4)<=1 && Math.Abs((shiftMoved.T-shiftOrigin.T)-24)<=1)break;
+            }
+            Check(Math.Abs((shiftMoved.L-shiftOrigin.L)-4)<=1 && Math.Abs((shiftMoved.T-shiftOrigin.T)-24)<=1,
+                $"shift pauses magnet snapping during direct drag ({shiftMoved.L-shiftOrigin.L},{shiftMoved.T-shiftOrigin.T})");
+            Check(Math.Abs((widget.Section.X??double.NaN)-widget.Left)<0.75 && Math.Abs((widget.Section.Y??double.NaN)-widget.Top)<0.75,"shift drag still saves Section.X/Y");
+            widget.Topmost=false;
+            SetCursorPos(dragPointer.X,dragPointer.Y);Mouse.Synchronize();
 
             widget.Left=50;widget.Top=140;bg.Topmost=true;
             bg.Left=widget.Left-6;bg.Top=widget.Top-6;bg.Width=widget.Width+12;bg.Height=widget.Height+12;
@@ -215,8 +376,131 @@ internal static class Preview
             app.Change(()=>widget.Section.Folded=false);
             await System.Threading.Tasks.Task.Delay(100);
             Check(Math.Abs(widget.ActualHeight-h)<1,$"restore expanded height {h} -> {widget.ActualHeight}, setting {widget.Section.H}, target {widget.Height}");
+            var compactCard=widgets.First(w=>w.Section.Paths.Count<=8 && w!=widget && w!=art);
+            var extras=widgets.Where(w=>w!=widget && w!=art && w!=compactCard).ToArray();
+            var overflowA=extras[0];
+            var overflowB=extras[1];
+            void FillOverflow(Widget target,string tag)
+            {
+                while(target.Section.Paths.Count<14)target.Section.Paths.Add(Path.GetFullPath(tag+target.Section.Paths.Count+".txt"));
+            }
+            FillOverflow(overflowA,"overflowA-");
+            FillOverflow(overflowB,"overflowB-");
+            var pointer=System.Windows.Forms.Cursor.Position;
+            var work=SystemParameters.WorkArea;
+            int hoverX=(int)(work.Left+Math.Min(400,work.Width/2));
+            int hoverY=(int)(work.Top+Math.Min(200,work.Height/3));
+            void TestPointer()
+            {
+                System.Windows.Forms.Cursor.Position=new System.Drawing.Point(hoverX,hoverY);
+                Mouse.Synchronize();
+            }
+            TestPointer();
+            double parked=hoverX<work.Left+work.Width/2?work.Right-440:work.Left+8;
+            foreach(var w in widgets){w.Left=parked;w.Top=75;w.Topmost=false;}
+            app.Change(()=>{widget.Section.Folded=true;art.Section.Folded=true;});
+            await System.Threading.Tasks.Task.Delay(180);
+            var steady=compactCard.Content;
+            var savedA=overflowA.Section.H;
+            var savedB=overflowB.Section.H;
+            void Position(Widget target)
+            {
+                TestPointer();
+                var at=System.Windows.Forms.Cursor.Position;
+                target.Topmost=false;target.Left=parked;target.Top=75;
+                var center=target.PointFromScreen(new Point(at.X,at.Y));
+                target.Topmost=true;
+                target.Left+=center.X-120;target.Top+=center.Y-25;
+                Mouse.Synchronize();target.UpdateLayout();
+            }
+            void Away(Widget target)
+            {
+                target.Left=parked;target.Top=75;target.Topmost=false;
+                TestPointer();
+            }
+            void CheckHover(bool ok,string text)
+            {
+                TestPointer();
+                Check(ok,text);
+            }
+            async System.Threading.Tasks.Task<bool> Until(Func<bool> condition,int timeout)
+            {
+                long start=Environment.TickCount64;
+                while(!condition() && Environment.TickCount64-start<timeout)
+                    await System.Threading.Tasks.Task.Delay(25);
+                return condition();
+            }
+            CheckHover(widget.ActualHeight==58 && art.ActualHeight==58 && widget.Section.Folded && art.Section.Folded && widget.Section.H==h,"folded widgets stay at 58 before hover checks");
+            app.Live(app.State.Look with{HoverExpand=false});
+            Position(overflowA);
+            await System.Threading.Tasks.Task.Delay(520);
+            CheckHover(!overflowA.PeekExpanded && overflowA.ActualHeight==savedA && !widget.PeekExpanded,"hover expand disabled in appearance");
+            Away(overflowA);app.Live(app.State.Look);app.EndPreview();
+            await System.Threading.Tasks.Task.Delay(90);
+            Position(overflowA);
+            await System.Threading.Tasks.Task.Delay(100);
+            Away(overflowA);
+            await System.Threading.Tasks.Task.Delay(460);
+            CheckHover(!overflowA.PeekExpanded && !overflowB.PeekExpanded && widget.ActualHeight==58 && art.ActualHeight==58,"fast pointer pass does not expand");
+            Position(widget);
+            await System.Threading.Tasks.Task.Delay(560);
+            CheckHover(!widget.PeekExpanded && widget.ActualHeight==58 && !art.PeekExpanded && art.ActualHeight==58 && !overflowA.PeekExpanded && !overflowB.PeekExpanded,"hovering a fully folded widget never expands it");
+            Away(widget);
+            await System.Threading.Tasks.Task.Delay(130);
+            Position(overflowA);
+            CheckHover(await Until(()=>overflowA.PeekExpanded,900),"hover overflow expands after dwell");
+            await System.Threading.Tasks.Task.Delay(80);
+            CheckHover(overflowA.PeekExpanded && overflowA.ActualHeight>=390 && overflowA.Section.H==savedA
+                && !overflowB.PeekExpanded && overflowB.ActualHeight==savedB
+                && !widget.PeekExpanded && widget.ActualHeight==58 && widget.Section.H==h
+                && !art.PeekExpanded && art.ActualHeight==58
+                && !compactCard.PeekExpanded && compactCard.Content==steady,
+                $"hover expands only the single overflow widget (height={overflowA.ActualHeight}, saved={savedA})");
+            Away(overflowA);
+            Position(overflowB);
+            CheckHover(await Until(()=>overflowB.PeekExpanded && !overflowA.PeekExpanded,1000),"pointer switch hands peek to the second overflow widget");
+            await System.Threading.Tasks.Task.Delay(80);
+            CheckHover(overflowB.PeekExpanded && overflowB.ActualHeight>=390 && overflowB.Section.H==savedB
+                && !overflowA.PeekExpanded && overflowA.ActualHeight==savedA && overflowA.Section.H==savedA
+                && !widget.PeekExpanded && widget.ActualHeight==58
+                && !compactCard.PeekExpanded && compactCard.Content==steady,
+                $"only second overflow widget expanded, first restored (A={overflowA.ActualHeight}/{savedA}, B={overflowB.ActualHeight}/{savedB})");
+            app.HoverHold();
+            Away(overflowB);
+            await System.Threading.Tasks.Task.Delay(900);
+            CheckHover(overflowB.PeekExpanded && overflowB.ActualHeight>=390 && overflowB.Section.H==savedB,"drag and context menu hold keeps current preview");
+            app.HoverRelease();
+            CheckHover(await Until(()=>!overflowB.PeekExpanded && overflowB.ActualHeight==savedB,1400),"hover release then leave restores saved height");
+            await System.Threading.Tasks.Task.Delay(90);
+            CheckHover(overflowB.ActualHeight==savedB && overflowB.Section.H==savedB && !overflowB.PeekExpanded
+                && overflowA.ActualHeight==savedA && overflowA.Section.H==savedA
+                && compactCard.Content==steady && !compactCard.PeekExpanded,
+                "hover leave restores saved size without changing Section.H or rebuilding tiles");
+            Position(overflowA);
+            CheckHover(await Until(()=>overflowA.PeekExpanded,900),"second overflow expands again");
+            Away(overflowA);
+            Position(widget);
+            await System.Threading.Tasks.Task.Delay(980);
+            CheckHover(!overflowA.PeekExpanded && overflowA.ActualHeight==savedA && overflowA.Section.H==savedA
+                && !widget.PeekExpanded && widget.ActualHeight==58
+                && !overflowB.PeekExpanded && overflowB.ActualHeight==savedB,
+                "moving onto a folded widget closes the peek and never expands the folded card");
+            Away(widget);
+            Position(overflowA);
+            CheckHover(await Until(()=>overflowA.PeekExpanded,900),"overflow expands for manual toggle check");
+            app.HoverManualToggle(overflowA);
+            CheckHover(!overflowA.PeekExpanded,"manual toggle resets peek state immediately");
+            overflowA.Render();
+            await System.Threading.Tasks.Task.Delay(130);
+            CheckHover(overflowA.ActualHeight==savedA && overflowA.Section.H==savedA,"manual toggle collapses preview to saved height");
+            Away(overflowA);
+            await System.Threading.Tasks.Task.Delay(350);
+            System.Windows.Forms.Cursor.Position=pointer;
+            foreach(var w in widgets)w.Topmost=false;
+            app.Change(()=>{widget.Section.Folded=false;art.Section.Folded=false;});
+            await System.Threading.Tasks.Task.Delay(120);
             app.ShowBoard();
-            board.Query.Text="工作";
+            board.Query.Text="AI";
             await System.Threading.Tasks.Task.Delay(150);
             Check(board.IsVisible && board.BoardGrid.Children.Count>=1 && !Application.Current.Windows.OfType<Widget>().Any(),"return to dashboard and search");
             board.Query.Clear();
@@ -257,6 +541,17 @@ internal static class Preview
                 Check(app.State.Loose.Count==3 && app.Windows.OfType<Loose>().Count()==3,"watcher shows three new desktop icons");
                 var loose=app.Windows.OfType<Loose>().Single(l=>l.FilePath==folder);
                 Capture(loose,"loose.png");
+                Check(app.Windows.OfType<Loose>().All(ToolStyle),"loose icons hidden from window switcher");
+                var before=Pixels(loose);
+                var picker=new AppearanceDialog(app){Owner=board};
+                picker.Show();picker.UpdateLayout();
+                var swatch=Find<Button>(picker).Where(b=>b.Width==43 && b.Height==39).ElementAt(3);
+                swatch.RaiseEvent(new RoutedEventArgs(Button.ClickEvent,swatch));
+                await System.Threading.Tasks.Task.Delay(80);
+                Check(picker.Value.FolderColor==3 && !Pixels(loose).SequenceEqual(before),"folder recolors immediately on swatch click");
+                Click(picker,"恢复默认外观");picker.Close();
+                await System.Threading.Tasks.Task.Delay(80);
+                Check(Pixels(loose).SequenceEqual(before),"folder restores original color");
                 var newFile=Path.Combine(root.FullName,"New.txt");
                 File.Move(file,newFile);
                 await System.Threading.Tasks.Task.Delay(620);
@@ -266,7 +561,19 @@ internal static class Preview
                 ((Card)board.BoardGrid.Children[0]).AcceptDrop(new DataObject("GridDesk.LoosePath",link),null);
                 await System.Threading.Tasks.Task.Delay(125);
                 Check(app.Windows.OfType<Loose>().Count()==1 && app.State.Groups[0].Paths.Contains(folder) && Directory.Exists(folder),"dropping into group removes desktop icon only");
-                app.Undo();app.Undo();await System.Threading.Tasks.Task.Delay(125);
+                board.Query.Text="Project";
+                await System.Threading.Tasks.Task.Delay(160);
+                Capture(board,"folder-search.png");
+                var boardFolder=Find<Button>(board).Single(b=>(b.Tag as string)==folder);
+                boardFolder.BringIntoView();
+                await System.Threading.Tasks.Task.Delay(110);
+                var originalPixels=Pixels(boardFolder);
+                Check(originalPixels.Any(b=>b!=0),"visible folder test tile");
+                app.Live(app.State.Look with {FolderColor=4});
+                await System.Threading.Tasks.Task.Delay(85);
+                Check(boardFolder.IsLoaded && !Pixels(boardFolder).SequenceEqual(originalPixels),"live folder recolor in existing dashboard list");
+                app.Live(app.State.Look);app.EndPreview();
+                board.Query.Clear();app.Undo();app.Undo();await System.Threading.Tasks.Task.Delay(125);
                 Check(app.Windows.OfType<Loose>().Count()==3,"undo grouping restores desktop icons");
                 Check(Visuals.Picture(Path.GetFullPath("active.png"))!=null,"load local background image");
                 app.Change(()=>app.State.Look=new Appearance(63,30,2,Path.GetFullPath("active.png"),"Clear"));

@@ -3,4 +3,4 @@ if(-not ('GridDesk.DesktopIcons' -as [type])){
     Add-Type -TypeDefinition ("#nullable enable`n"+$code)
 }
 $handle=[GridDesk.DesktopIcons]::Find()
-[PSCustomObject]@{DesktopList=$handle;Visible=[GridDesk.DesktopIcons]::Visible($handle);Startup=(Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run').GridDeskOpen;DataFolder=(Join-Path $env:LOCALAPPDATA 'GridDeskOpen')} | Format-List
+[PSCustomObject]@{DesktopList=$handle;Visible=[GridDesk.DesktopIcons]::Visible($handle);Startup=(Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run').GridDesk} | Format-List

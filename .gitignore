@@ -1,6 +1,13 @@
 **/bin/
 **/obj/
 release/
+dist/
+tests/output/
+AGENTS.md
+项目交接.md
+GitHub同类项目源码对照.md
+*.log
+*.bak
 *.exe
 *.png
 ui-tests.txt

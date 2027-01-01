@@ -1,11 +1,14 @@
 using Windows.UI.Composition;
 using Windows.UI.Composition.Desktop;
 using System.Numerics;
+using System.Runtime.Versioning;
 using WinRT;
 namespace GridDesk;
 
 // A bottom visual blurs what's behind the HWND. Its own geometric clip prevents
 // the compositor from drawing a rectangle outside the WPF panel's rounded edge.
+// Requires Windows 11: DWMWA_USE_HOSTBACKDROPBRUSH (17) and the WinRT composition host backdrop.
+[SupportedOSPlatform("windows10.0.22000.0")]
 internal sealed class GlassLayer:IDisposable
 {
     [ComImport,Guid("29E691FA-4567-4DCA-B319-D0F207EB6807"),InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
@@ -27,7 +30,8 @@ internal sealed class GlassLayer:IDisposable
     [DllImport("user32.dll")] static extern bool GetWindowRect(nint hwnd,out Box rect);
     [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(nint hwnd,int attr,ref int value,int size);
     readonly nint panel,host;
-    bool enabled,visible,moving;
+    bool enabled,visible,moving,disposed;
+    float radius;
     static nint queue;
     static Compositor? compositor;
     readonly DesktopWindowTarget target;
@@ -61,22 +65,29 @@ internal sealed class GlassLayer:IDisposable
         }
         catch{DestroyWindow(host);throw;}
     }
-    public void Size(int w,int h,float r)
+    public void SetRadius(float radiusPhysical)=>radius=Math.Max(0f,radiusPhysical);
+    public void Resize(int widthPhysical,int heightPhysical,float radiusPhysical)
     {
-        visual.Size=geometry.Size=new Vector2(w,h);
-        geometry.CornerRadius=new Vector2(Math.Min(r,Math.Min(w,h)*.5f));
+        if(widthPhysical<=0 || heightPhysical<=0)return;
+        var size=new Vector2(widthPhysical,heightPhysical);
+        visual.Size=geometry.Size=size;
+        geometry.CornerRadius=new Vector2(Math.Min(radiusPhysical,Math.Min(widthPhysical,heightPhysical)*.5f));
     }
+    public void SetStrength(float value)=>visual.Opacity=Math.Clamp(value,0f,1f);
     public void Show(bool value){enabled=value;Sync();}
     public void Sync()
     {
-        if(moving)return;
+        if(disposed || moving)return;
         moving=true;
         try
         {
             bool show=enabled && IsWindowVisible(panel) && !IsIconic(panel);
-            if(show && GetWindowRect(panel,out var box))
+            if(show && GetWindowRect(panel,out var box) && box.R>box.L && box.B>box.T)
             {
-                SetWindowPos(host,panel,box.L,box.T,box.R-box.L,box.B-box.T,0x10|0x200|0x40);
+                // Re-measure the WPF panel on every sync so the host geometry and radius never drift.
+                int w=box.R-box.L,h=box.B-box.T;
+                Resize(w,h,radius);
+                SetWindowPos(host,panel,box.L,box.T,w,h,0x10|0x200|0x40);
                 visible=true;
             }
             else if(visible)
@@ -89,7 +100,19 @@ internal sealed class GlassLayer:IDisposable
     }
     public void Dispose()
     {
-        enabled=false;Sync();DestroyWindow(host);
-        target.Root=null;visual.Dispose();clip.Dispose();geometry.Dispose();brush.Dispose();target.Dispose();
+        if(disposed)return;
+        enabled=false;
+        try{Sync();}catch{}
+        disposed=true;
+        if(host!=0)DestroyWindow(host);
+        try
+        {
+            target.Root=null;
+            visual.Dispose();clip.Dispose();geometry.Dispose();brush.Dispose();target.Dispose();
+        }
+        catch
+        {
+            // Releasing COM objects during shutdown must not fail process exit.
+        }
     }
 }

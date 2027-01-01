@@ -10,19 +10,46 @@ internal sealed class Card : Border
     readonly Section section;
     readonly Window owner;
     readonly bool widget;
-    readonly Border photo=new(){IsHitTestVisible=false},texture=new(){IsHitTestVisible=false};
-    internal void StyleCard(Appearance look)=>Visuals.Surface(this,photo,texture,look,widget);
+    readonly Border photo=new(){IsHitTestVisible=false,Margin=new Thickness(1)},texture=new(){IsHitTestVisible=false,Margin=new Thickness(1)};
+    readonly List<(Border Host,int Size)> folderIcons=[];
+    readonly List<ShellIconView> shellIcons=[];
+    int folderColor;
+    internal void StyleCard(Appearance look)
+    {
+        photo.Margin=texture.Margin=new Thickness(look.GlassBorder?1:0);
+        Visuals.Surface(this,photo,texture,look,widget);
+        stroke=BorderBrush;
+        UpdateFolderIcons(look.FolderColor);
+        foreach(var icon in shellIcons) icon.Restyle(look);
+        UpdateClip();
+    }
+    void UpdateFolderIcons(int color)
+    {
+        if(color==folderColor)return;
+        folderColor=color;
+        foreach(var (host,size) in folderIcons) host.Child=Visuals.Folder(color,size);
+    }
+    void UpdateClip()
+    {
+        if(widget || ActualWidth<=0 || ActualHeight<=0){Clip=null;return;}
+        double radius=CornerRadius.TopLeft;
+        Clip=new RectangleGeometry(new Rect(0,0,ActualWidth,ActualHeight),radius,radius);
+    }
     readonly UniformGrid tiles=new(){Columns=4,VerticalAlignment=VerticalAlignment.Top};
     public int Slots=3;
-    readonly Brush stroke=Skin.Line;
-    const string ItemFormat="GridDesk.Item.1", SectionFormat="GridDesk.Section.1";
+    Brush stroke=Skin.Line;
+    const string ItemFormat=DesktopDragFormats.Item, SectionFormat=DesktopDragFormats.Section;
     public readonly ScrollViewer Scroll=new(){VerticalScrollBarVisibility=ScrollBarVisibility.Hidden,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled};
     public List<string> Items {get;}
     public bool IsFolded {get;}
+    readonly bool collapsed;
     public Card(App app,Window owner,Section section,List<string> items,bool searching=false)
     {
         this.app=app;this.owner=owner;this.section=section;Items=items;
-        widget=owner is Widget;IsFolded=section.Folded && !searching;
+        widget=owner is Widget;
+        bool persisted=section.Folded && !searching;
+        IsFolded=persisted;
+        collapsed=IsFolded;
         var accent=Skin.Marks[section.Color];
         var tint=Ink("#15"+Ui.Colors[section.Color][1..]);
         VerticalAlignment=VerticalAlignment.Top;CornerRadius=new CornerRadius(16);
@@ -39,6 +66,7 @@ internal sealed class Card : Border
         var body=new DockPanel();
         Child=new Grid{Children={photo,texture,body}};
         StyleCard(app.CurrentAppearance);
+        if(!widget)SizeChanged+=(_,_)=>UpdateClip();
         body.Background=Brushes.Transparent;
         MouseRightButtonUp+=(_,e)=>{
             if(ParentButton(e.OriginalSource)?.Tag is string)return;
@@ -46,7 +74,7 @@ internal sealed class Card : Border
         };
         var header=new DockPanel{Height=56,Background=Brushes.Transparent,Cursor=Cursors.SizeAll}.Gap(17,0,10);
         body.Dock(header,System.Windows.Controls.Dock.Top);
-        header.Dock(new Border{Width=32,Height=32,CornerRadius=new CornerRadius(10),Background=tint,Child=Icon("custom",19,accent)});
+        header.Dock(new Border{Width=32,Height=32,CornerRadius=new CornerRadius(10),Background=tint,Child=Icon(section.Kind,19,accent)});
         var more=Btn("more","分格选项",()=>{},size:20);
         more.Click+=(_,_)=>{var m=Options();m.PlacementTarget=more;m.Placement=PlacementMode.Bottom;m.IsOpen=true;};
         header.Dock(Btn(IsFolded?"right":"down",IsFolded?"展开":"折叠",Toggle,size:17),System.Windows.Controls.Dock.Right);
@@ -58,15 +86,12 @@ internal sealed class Card : Border
         header.MouseRightButtonUp+=(_,e)=>{var m=Options();m.Placement=PlacementMode.MousePoint;m.IsOpen=true;e.Handled=true;};
         if(widget)
         {
-            header.MouseLeftButtonDown+=(_,e)=>{
-                if(e.ClickCount==2) Toggle();
-                else if(e.LeftButton==MouseButtonState.Pressed) owner.DragMove();
-            };
+            ((Widget)owner).Effects.AttachHeaderDrag(header,Toggle);
         }
         else DragSource(header,SectionFormat,section.Id,Toggle);
         DragOver+=OnDrag;DragLeave+=(_,_)=>BorderBrush=stroke;Drop+=OnDrop;
 
-        if(IsFolded)return;
+        if(collapsed)return;
         // The hint overlays a constant inset. Showing it never changes the icon grid.
         Scroll.Margin=new Thickness(11,0,11,0);
         var viewport=new Grid{ClipToBounds=true,Background=Brushes.Transparent,Children={Scroll}}.Gap(0,0,0,10);
@@ -133,7 +158,13 @@ internal sealed class Card : Border
         };
         hint.DragCompleted+=(_,_)=>Show();
     }
-    void Toggle()=>app.Change(()=>section.Folded=!section.Folded);
+    void Toggle()
+    {
+        if(owner is Widget w && w.PeekExpanded)
+            w.PeekExpanded=false;
+        app.HoverManualToggle(owner as Widget);
+        app.Change(()=>section.Folded=!section.Folded);
+    }
     void Add()
     {
         var picker=new OpenFileDialog{Multiselect=true,DereferenceLinks=false,Title="添加到「"+section.Name+"」",Filter="所有文件|*.*"};
@@ -149,6 +180,7 @@ internal sealed class Card : Border
         },"folder"));
         var sort=Option("排列方式",()=>{},"sort");
         sort.Items.Add(Option("按名称",()=>app.Change(()=>section.Paths=section.Paths.OrderBy(Layout.Title,StringComparer.CurrentCultureIgnoreCase).ToList()),"list"));
+        sort.Items.Add(Option("按类型",()=>app.Change(()=>section.Paths=section.Paths.OrderBy(p=>SortRules.Category(p,Directory.Exists(p))).ThenBy(Layout.Title).ToList()),"apps"));
         var menu=Menu(Heading(section.Name+"   /   "+section.Paths.Count+" 个项目"),
             Option("新建文件夹",()=>app.NewFolder(owner,section),"addfolder"),add,
             Heading("当前分格"),Option("编辑分格",()=>app.Edit(owner,section),"edit"),sort,
@@ -158,13 +190,15 @@ internal sealed class Card : Border
         menu.Items.Add(Option("新建分格",()=>app.Edit(owner),"custom"));
         menu.Items.Add(Option("全局外观",()=>app.Customize(owner),"palette"));
         if(widget)menu.Items.Add(Option("管理桌面",app.ShowBoard,"desktop"));
+        menu.Opened+=(_,_)=>app.HoverHold();
+        menu.Closed+=(_,_)=>app.HoverRelease();
         return menu;
     }
     internal static ContextMenu FileMenu(App app,Window owner,string path,Section? from)
     {
         var move=Option("移到分格",()=>{},"move");
         foreach(var g in app.State.Groups.Where(g=>g!=from))
-            move.Items.Add(Option(g.Name,()=>app.StateMove([path],g),"custom"));
+            move.Items.Add(Option(g.Name,()=>app.StateMove([path],g),g.Kind));
         move.IsEnabled=move.Items.Count>0;
         var menu=Menu(Heading(Layout.Title(path).Length>20?Layout.Title(path)[..19]+"…":Layout.Title(path)),
             Option("打开",()=>App.Launch(path),"open"),
@@ -174,6 +208,8 @@ internal sealed class Card : Border
             menu.Items.Add(Option("放回桌面",()=>app.Change(()=>{app.State.Remove(path,false);app.State.Loose.Add(path);}),"desktop"));
         if(from!=null)menu.Items.Add(Option("仅从分格移除",()=>app.Change(()=>app.State.Remove(path,true),"已移除引用，原文件保持不变"),"remove"));
         menu.Items.Add(Option("删除到回收站",()=>app.Recycle(owner,path),"trash",true));
+        menu.Opened+=(_,_)=>app.HoverHold();
+        menu.Closed+=(_,_)=>app.HoverRelease();
         return menu;
     }
     void UpdateSize()
@@ -184,15 +220,25 @@ internal sealed class Card : Border
             if(tiles.Columns!=count)tiles.Columns=count;
             return;
         }
-        int columns=Math.Max(1,(int)((Scroll.ActualWidth-6)/(app.State.Compact?170:82)));
-        if(!app.State.Compact && Items.Count>=4 && Items.Count<=columns*Slots)
-            columns=Math.Min(columns,Math.Max(2,(int)Math.Ceiling((double)Items.Count/Slots)));
+        int columns=Math.Max(1,(int)((Scroll.ActualWidth-6)/(app.State.Compact?170:78)));
+
         tiles.Columns=columns;
         if(app.State.Compact)return;
         double size=Math.Clamp(Math.Floor((Scroll.ActualHeight-3)/Slots),76,109);
         foreach(FrameworkElement e in tiles.Children) e.Height=size;
     }
-    FrameworkElement ItemIcon(string path,int size)=>Directory.Exists(path)?Visuals.Folder(app.CurrentAppearance.FolderColor,size):ShellIcons.For(path,size);
+    FrameworkElement ItemIcon(string path,int size)
+    {
+        if(Directory.Exists(path))
+        {
+            var host=new Border{Child=Visuals.Folder(folderColor,size),HorizontalAlignment=HorizontalAlignment.Center,VerticalAlignment=VerticalAlignment.Center};
+            folderIcons.Add((host,size));
+            return host;
+        }
+        var view=ShellIcons.For(path,size,app.CurrentAppearance);
+        shellIcons.Add(view);
+        return view;
+    }
     Button Tile(string path)
     {
         string title=Layout.Title(path);
@@ -235,7 +281,27 @@ internal sealed class Card : Border
             if(start==null || (start.Value-e.GetPosition(source)).Length<6)return;
             start=null;
             if(source.IsMouseCaptured)source.ReleaseMouseCapture();
-            DragDrop.DoDragDrop(source,new DataObject(format,value),DragDropEffects.Move);
+            var owner=(Application.Current as App);
+            owner?.HoverHold();
+            bool fileItem=format==ItemFormat;
+            var data=fileItem?DragData.Create(value,(format,value)):new DataObject(format,value);
+            var allowed=fileItem?DragDropEffects.Copy:DragDropEffects.Move;
+            QueryContinueDragEventHandler? guard=null;
+            if(fileItem)
+            {
+                // Cancel the OLE drop on the real Explorer desktop so items keep the old behavior:
+                // no copy is created and the original file is untouched.
+                guard=(s,q)=>{
+                    if(q.EscapePressed || q.Action==DragAction.Cancel)return;
+                    if((q.KeyStates & DragDropKeyStates.LeftMouseButton)!=0)return;
+                    var hwnd=Window.GetWindow(source) is { } window?new WindowInteropHelper(window).Handle:IntPtr.Zero;
+                    if(!DesktopDrop.IsBlankDesktopAtCursor(hwnd))return;
+                    q.Action=DragAction.Cancel;q.Handled=true;
+                };
+                source.PreviewQueryContinueDrag+=guard;
+            }
+            try { DragDrop.DoDragDrop(source,data,allowed); }
+            finally { if(guard!=null)source.PreviewQueryContinueDrag-=guard; owner?.HoverRelease(); }
         };
     }
     static Button? ParentButton(object? origin)
@@ -250,11 +316,12 @@ internal sealed class Card : Border
     void OnDrag(object sender,DragEventArgs e)
     {
         var allowed=e.AllowedEffects;
-        if(e.Data.GetDataPresent("GridDesk.LoosePath"))e.Effects=allowed & DragDropEffects.Link;
-        else if(e.Data.GetDataPresent(DataFormats.FileDrop))
-            e.Effects=(allowed & DragDropEffects.Link)!=0?DragDropEffects.Link:allowed & DragDropEffects.Copy;
+        if(e.Data.GetDataPresent(DesktopDragFormats.Loose))
+            e.Effects=(allowed & DragDropEffects.Copy)!=0?allowed & DragDropEffects.Copy:allowed & DragDropEffects.Link;
         else if(e.Data.GetDataPresent(ItemFormat) || !widget && e.Data.GetDataPresent(SectionFormat))
-            e.Effects=allowed & DragDropEffects.Move;
+            e.Effects=(allowed & DragDropEffects.Move)!=0?allowed & DragDropEffects.Move:allowed & DragDropEffects.Copy;
+        else if(e.Data.GetDataPresent(DataFormats.FileDrop))
+            e.Effects=(allowed & DragDropEffects.Link)!=0?allowed & DragDropEffects.Link:allowed & DragDropEffects.Copy;
         else e.Effects=DragDropEffects.None;
         BorderBrush=e.Effects==DragDropEffects.None?stroke:Blue;
         e.Handled=true;
@@ -267,10 +334,8 @@ internal sealed class Card : Border
     }
     internal void AcceptDrop(IDataObject data,string? before)
     {
-        if(data.GetData("GridDesk.LoosePath") is string loose && app.State.Loose.Contains(loose,Layout.Same))
+        if(data.GetData(DesktopDragFormats.Loose) is string loose && app.State.Loose.Contains(loose,Layout.Same))
             app.StateMove([loose],section,before);
-        else if(data.GetData(DataFormats.FileDrop) is string[] files)
-            app.StateMove(files.Where(f=>Path.IsPathFullyQualified(f) && !SortRules.IsIgnored(f)),section,before);
         else if(data.GetData(ItemFormat) is string path && app.State.All.Contains(path,Layout.Same))
             app.StateMove([path],section,before);
         else if(data.GetData(SectionFormat) is string id && app.State.Groups.FirstOrDefault(g=>g.Id==id) is Section g && g!=section)
@@ -278,6 +343,8 @@ internal sealed class Card : Border
                 int i=app.State.Groups.IndexOf(section);
                 app.State.Groups.Remove(g);app.State.Groups.Insert(i,g);
             });
+        else if(data.GetData(DataFormats.FileDrop) is string[] files)
+            app.StateMove(files.Where(f=>Path.IsPathFullyQualified(f) && !SortRules.IsIgnored(f)),section,before);
     }
 }
 

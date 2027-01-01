@@ -3,8 +3,14 @@ namespace GridDesk;
 internal partial class Dashboard:Window
 {
     readonly App app;
-    readonly Button undo,grid,list;
-    readonly Dictionary<string,Card> cards=[];
+    Button undo=null!,grid=null!,list=null!;
+    readonly Dictionary<string,Card> cards=new();
+    readonly Dictionary<string,double> memo=new();
+    readonly Dictionary<string,NavEntry> nav=new();
+    string? filter;
+    bool railCompact;
+    string navSignature="";
+
     public Dashboard(App app)
     {
         this.app=app;
@@ -17,32 +23,32 @@ internal partial class Dashboard:Window
         }
         Width=Math.Min(Width,SystemParameters.WorkArea.Width-30);
         Height=Math.Min(Height,SystemParameters.WorkArea.Height-30);
-        SearchIcon.Content=Ui.Icon("search",18);
-        StatusIcon.Content=Ui.Icon("tick",16,Ink("#169F81"));
-        ClearSearch.Content=Btn("close","清空搜索",()=>Query.Clear(),size:15);
+
+        SearchIcon.Content=Ui.Icon("search",16,Skin.Muted);
+        StatusIcon.Content=Ui.Icon("tick",15,Ink("#1FAE8B"));
+        var clear=new Button{Style=(Style)FindResource("Chrome"),Width=24,Height=24,ToolTip="清空搜索 (Esc)",Content=AutoIcon("close",13)};
+        clear.Foreground=Skin.Muted;
+        System.Windows.Automation.AutomationProperties.SetName(clear,"清空搜索");
+        clear.Click+=(_,_)=>Query.Clear();
+        ClearSearch.Content=clear;
+        SearchBox.MouseLeftButtonDown+=(_,e)=>{Query.Focus();};
+
+        BuildWindowActions();
+        BuildHeaderActions();
+        BuildFooterActions();
+        BuildFoot();
+
         Query.TextChanged+=(_,_)=>{
-            bool clear=Query.Text.Length==0;
-            Prompt.Visibility=Shortcut.Visibility=clear?Visibility.Visible:Visibility.Collapsed;
-            ClearSearch.Visibility=clear?Visibility.Collapsed:Visibility.Visible;Render();ToTop();
+            bool empty=Query.Text.Length==0;
+            Prompt.Visibility=Shortcut.Visibility=empty?Visibility.Visible:Visibility.Collapsed;
+            ClearSearch.Visibility=empty?Visibility.Collapsed:Visibility.Visible;
+            Render();ToTop();
         };
-        Query.GotFocus+=(_,_)=>SearchBox.BorderBrush=Blue;
+        Query.GotFocus+=(_,_)=>SearchBox.BorderBrush=Skin.Accent;
         Query.LostFocus+=(_,_)=>SearchBox.BorderBrush=Skin.Line;
-        WindowActions.Children.Add(Btn("palette","全局外观",()=>app.Customize(this)).Gap(0,0,5));
-        WindowActions.Children.Add(Btn("desktop","分格将独立显示，双击托盘图标可返回",app.ShowWidgets,"桌面模式"));
-        WindowActions.Children.Add(new Border{Width=1,Height=18,Background=Skin.Line}.Gap(9,0,10));
-        WindowActions.Children.Add(Btn("min","最小化",()=>WindowState=WindowState.Minimized).Gap(3,0,3));
-        void Max()=>WindowState=WindowState==WindowState.Normal?WindowState.Maximized:WindowState.Normal;
-        WindowActions.Children.Add(Btn("max","最大化 / 还原",Max,size:16).Gap(3,0,3));
-        WindowActions.Children.Add(Btn("close","退出 Rd桌面整理",app.Quit,size:19).Gap(3,0,3));
-        Actions.Children.Add(Btn("plus","新建分格",()=>{Query.Clear();app.Edit(this);},"新建分格",true,19));
-        undo=Btn("undo","撤销上一步  Ctrl+Z",app.Undo);
-        Views.Children.Add(undo);
-        Views.Children.Add(Btn("refresh","刷新桌面  F5",app.Refresh).Gap(4,0,8));
-        Views.Children.Add(new Border{Width=1,Height=16,Background=Skin.Line}.Gap(2,0,10));
-        grid=Btn("apps","图标视图",()=>View(false),size:17);
-        list=Btn("list","列表视图",()=>View(true),size:18);
-        Views.Children.Add(grid);Views.Children.Add(list.Gap(4));
-        Loaded+=(_,_)=>Render();
+
+        Loaded+=(_,_)=>{ApplyResponsive();Render();};
+        SizeChanged+=(_,_)=>ApplyResponsive();
         StateChanged+=(_,_)=>Frame.Margin=new Thickness(WindowState==WindowState.Maximized?7:0);
         Viewport.SizeChanged+=(_,_)=>ArrangeCards();
         PreviewKeyDown+=(_,e)=>{
@@ -57,56 +63,86 @@ internal partial class Dashboard:Window
         Closing+=(_,_)=>{if(!app.State.Widgets)app.Save();};
         Closed+=(_,_)=>Application.Current.Shutdown();
     }
+
     void View(bool compact){app.State.Compact=compact;app.Save();Render();}
     internal void ToTop()=>Viewport.ScrollToTop();
     internal void Status(string message)=>StateLabel.Text=app.Warning??message;
+
+    void Reorganize()
+    {
+        if(MessageBox.Show(this,"将按用途重建 6 个分格，仅整理格内项目并恢复已移除的引用。未归类的桌面项目会留在原处。现有分格和排序会重置，可按 Ctrl+Z 撤销。\n\n原文件保持在原位置。","自动分格",MessageBoxButton.OKCancel,MessageBoxImage.Question)!=MessageBoxResult.OK) return;
+        Query.Clear();
+        app.Change(()=>app.State.Organize(Layout.Scan().Concat(app.State.All.Where(p=>!Layout.OnDesktop(p)))),"已按用途重新分格");
+    }
+
     internal void Render()
     {
+        if(filter!=null && !app.State.Groups.Any(g=>g.Id==filter)) filter=null;
         var q=Query.Text.Trim();
-        var offsets=cards.ToDictionary(k=>k.Key,k=>k.Value.Scroll.VerticalOffset);
+        foreach(var pair in cards) memo[pair.Key]=pair.Value.Scroll.VerticalOffset;
         cards.Clear();BoardGrid.Children.Clear();
         foreach(var g in app.State.Groups)
         {
+            if(filter!=null && g.Id!=filter) continue;
             var items=g.Paths.Where(p=>q=="" || g.Name.Contains(q,StringComparison.OrdinalIgnoreCase) || Layout.Title(p).Contains(q,StringComparison.OrdinalIgnoreCase) || Path.GetFileName(p).Contains(q,StringComparison.OrdinalIgnoreCase)).ToList();
             if(q!="" && items.Count==0 && !g.Name.Contains(q,StringComparison.OrdinalIgnoreCase)) continue;
             var card=new Card(app,this,g,items,q!="");
             cards.Add(g.Id,card);
             BoardGrid.Children.Add(card);
-            if(q=="" && offsets.TryGetValue(g.Id,out double y)) card.Scroll.ScrollToVerticalOffset(y);
+            if(q=="" && memo.TryGetValue(g.Id,out double y)) card.Scroll.ScrollToVerticalOffset(y);
         }
-        Empty.Text=q!=""?"没有找到匹配的项目":app.State.Groups.Count==0?"还没有分格，点击「新建分格」开始":"没有找到匹配的项目";
         Empty.Visibility=cards.Count==0?Visibility.Visible:Visibility.Collapsed;
-        Headline.Text=q==""?"我的桌面":"搜索结果";
-        Counts.Text=$"{cards.Count} 个分格   ·   {cards.Values.Sum(c=>c.Items.Count)} 个项目";
+        int total=cards.Values.Sum(c=>c.Items.Count);
+        if(q!="")
+        {
+            Headline.Text="搜索结果";
+            Counts.Text=$"找到 {total} 个项目 · 分布在 {cards.Count} 个分格";
+        }
+        else if(filter!=null && app.State.Groups.FirstOrDefault(g=>g.Id==filter) is { } one)
+        {
+            Headline.Text=one.Name;
+            Counts.Text=$"仅显示此分格 · {total} 个项目";
+        }
+        else
+        {
+            Headline.Text="我的桌面";
+            Counts.Text=$"{cards.Count} 个分格 · {total} 个项目";
+        }
         undo.IsEnabled=app.CanUndo;
         var active=Skin.Highlight;
         grid.Background=app.State.Compact?Brushes.Transparent:active;
         list.Background=app.State.Compact?active:Brushes.Transparent;
+        grid.Foreground=app.State.Compact?Skin.Muted:Skin.Accent;
+        list.Foreground=app.State.Compact?Skin.Accent:Skin.Muted;
+        UpdateNav();
         Status(app.Warning??"布局已保存");
         ArrangeCards();
     }
+
     void ArrangeCards()
     {
-        if(Viewport.ActualWidth<10)return;
-        SearchBox.Width=Math.Clamp(ActualWidth-580,155,375);
-        Prompt.Text=SearchBox.Width<250?"搜索项目":"搜索应用、文件或分格";
-        Tip.Visibility=ActualWidth>860?Visibility.Visible:Visibility.Collapsed;
-        int cols=Math.Clamp((int)(Viewport.ActualWidth/369),2,4);
+        if(Viewport.ActualWidth<10 || Viewport.ActualHeight<10)return;
+        double vw=Viewport.ActualWidth,vh=Viewport.ActualHeight;
+        double board=Math.Max(0,vw-32);
+        int cols=filter!=null||cards.Count==1?1:Math.Clamp((int)(board/320),2,4);
         BoardGrid.ColumnDefinitions.Clear();BoardGrid.RowDefinitions.Clear();
         for(int i=0;i<cols;i++) BoardGrid.ColumnDefinitions.Add(new ColumnDefinition());
-        var rows=cards.Values.Chunk(cols).Select(row=>Math.Clamp(row.Max(c=>
-            (int)Math.Ceiling((double)c.Items.Count/Math.Max(2,Math.Floor((Viewport.ActualWidth/cols-56)/82)))),2,4)).ToArray();
-        double units=Math.Max(5,rows.Take(2).Sum());
-        double unit=Math.Clamp(Math.Floor((Viewport.ActualHeight-2*88-4)/units),76,109);
-        if(app.State.Compact) unit=Math.Max(76,Math.Floor((Viewport.ActualHeight-180)/6));
+        var list=cards.Values.ToList();
+        double colWidth=board/cols;
+        int perRow=Math.Max(2,(int)((colWidth-16-30)/78));
+        var rows=list.Chunk(cols).Select(row=>Math.Clamp(row.Max(c=>(int)Math.Ceiling((double)c.Items.Count/perRow)),2,filter!=null||cards.Count==1?8:4)).ToArray();
+        double units=Math.Max(4,rows.Take(2).Sum());
+        double unit=app.State.Compact?44:Math.Clamp(Math.Floor((vh-2*88-16)/units),76,109);
         int n=0;
-        foreach(var c in cards.Values)
+        foreach(var c in list)
         {
             if(n%cols==0) BoardGrid.RowDefinitions.Add(new RowDefinition{Height=GridLength.Auto});
             Grid.SetRow(c,n/cols);Grid.SetColumn(c,n%cols);
             int slots=app.State.Compact?3:rows[n/cols];
             c.Slots=slots;
-            c.Height=c.IsFolded?58:72+slots*unit;c.Margin=new Thickness(9,0,9,16);n++;
+            c.Height=c.IsFolded?58:72+slots*unit;
+            c.Margin=new Thickness(8,0,8,16);
+            n++;
         }
     }
 }

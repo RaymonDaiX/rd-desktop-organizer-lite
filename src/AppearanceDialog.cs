@@ -19,6 +19,7 @@ internal sealed class AppearanceDialog:PanelWindow
     readonly StackPanel icons=Row();
     readonly List<Action> updates=[];
     readonly TextBlock accentName=Label("",12,Muted),materialName=Label("",12,Muted),fileName=Label("",12,Muted);
+    readonly TextBlock syncStatus=Label("",11.5,Muted);
     readonly ContentControl folders=new();
     readonly StackPanel right=new(){Width=518};
     readonly TextBlock previewLabel=Label("",13,Brushes.White,true);
@@ -42,6 +43,14 @@ internal sealed class AppearanceDialog:PanelWindow
             layout.LayoutTransform=new ScaleTransform(ratio,ratio);
         }
         BuildPreview(left);
+        var redrawHint=Label("关闭后保留应用原图标",11,Skin.Secondary);
+        redrawHint.VerticalAlignment=VerticalAlignment.Center;
+        var redrawHead=new DockPanel();
+        redrawHead.Dock(redrawHint,Dock.Right);
+        redrawHead.Dock(Label("应用图标重绘",14,Skin.Text,true));
+        left.Children.Add(redrawHead.Gap(0,14,0,6));
+        left.Children.Add(RedrawToggle("Windows 自带应用",()=>Value.RedrawWindows,v=>Set(Value with{RedrawWindows=v})));
+        left.Children.Add(RedrawToggle("第三方应用",()=>Value.RedrawThirdParty,v=>Set(Value with{RedrawThirdParty=v})).Gap(0,4,0,0));
         left.Children.Add(Label("文件夹颜色",14,Dark,true).Gap(0,21,0,9));
         left.Children.Add(folders);
         left.Children.Add(Rule().Gap(0,16,0,16));
@@ -100,14 +109,50 @@ internal sealed class AppearanceDialog:PanelWindow
             ()=>Value.Material,id=>Set(Value with{Material=id}),125).Gap(0,10,0,12));
         right.Children.Add(Line("背景色调",Choices([("默认","Neutral"),("冷调","Cool"),("暖调","Warm"),("强调色","Accent")],
             ()=>Value.Tone,id=>Set(Value with{Tone=id}),77)));
+        right.Children.Add(Line("玻璃微光描边",Choices([("开启",true),("关闭",false)],()=>Value.GlassBorder,b=>Set(Value with{GlassBorder=b}),74,"玻璃微光描边")).Gap(0,10,0,0));
         right.Children.Add(Rule().Gap(0,14,0,12));
-        var transparency=Adjust("背景透明度",85,"%",()=>Value.Transparency,n=>Set(Value with{Transparency=n}));
+        var transparency=Adjust("背景不透明度",85,"%",()=>100-Value.Transparency,n=>Set(Value with{Transparency=100-n}),15);
         updates.Add(()=>{transparency.IsEnabled=Value.Material!="Solid";transparency.Opacity=transparency.IsEnabled?1:.45;});
         right.Children.Add(transparency);
+        var hoverExpand=Choices([("开启",true),("关闭",false)],()=>Value.HoverExpand,b=>Set(Value with{HoverExpand=b}),74,"悬停展开当前分格");
+        right.Children.Add(Line("悬停展开当前分格",hoverExpand).Gap(0,12));
+        var hoverHint=Label("鼠标停在未显示完整的分格约 0.3 秒后临时展开当前分格，已折叠分格不展开，移开后恢复",12,Muted);
+        hoverHint.TextWrapping=TextWrapping.Wrap;hoverHint.TextTrimming=TextTrimming.None;
+        right.Children.Add(hoverHint.Gap(0,6));
         right.Children.Add(Adjust("分格圆角",32," px",()=>Value.Radius,n=>Set(Value with{Radius=n})).Gap(0,12));
         var reset=Btn("undo","恢复默认外观",()=>Set(new Appearance()),"恢复默认");
-        reset.HorizontalAlignment=HorizontalAlignment.Left;Footer.Dock(reset);
+        reset.HorizontalAlignment=HorizontalAlignment.Left;
+        var sync=Btn("refresh","同步 RdDock",SyncFromRdDock,"同步 RdDock",size:15);
+        sync.Background=Skin.Field;
+        syncStatus.MaxWidth=230;syncStatus.Margin=new Thickness(10,0,0,0);syncStatus.VerticalAlignment=VerticalAlignment.Center;
+        Footer.Dock(Row(reset,sync.Gap(8,0),syncStatus));
         Refresh();
+    }
+    void SyncFromRdDock()
+    {
+        string? path=RdDockSync.FindConfig();
+        if(path==null)
+        {
+            AppLog.Warn("同步 RdDock 失败：未检测到配置文件");
+            SetSyncStatus("未检测到 RdDock 配置文件，请先运行 RdDock 保存一次外观。",true);
+            return;
+        }
+        var mapped=RdDockSync.ReadConfig(path,Value);
+        if(mapped==null)
+        {
+            AppLog.Warn("同步 RdDock 失败：配置无法读取或格式不正确");
+            SetSyncStatus("RdDock 配置无法读取或格式不正确。",true);
+            return;
+        }
+        AppLog.Info("同步 RdDock 外观成功");
+        Set(mapped);
+        SetSyncStatus("已同步 RdDock 外观，点击「应用」保存。",false);
+    }
+    void SetSyncStatus(string text,bool warn)
+    {
+        syncStatus.Text=text;
+        syncStatus.Foreground=warn?Skin.Danger:Skin.Accent;
+        syncStatus.ToolTip=text;
     }
     const double layoutWidth=868;
     static Border Rule()=>new(){Height=1,Background=Skin.Line,Margin=new Thickness(0,0,0,14)};
@@ -136,22 +181,51 @@ internal sealed class AppearanceDialog:PanelWindow
         b.BorderBrush=selected?Skin.Accent:Skin.Line;
         b.Background=selected?Skin.Highlight:Skin.Field;
     }
-    StackPanel Choices<T>((string name,T id)[] values,Func<T> current,Action<T> pick,int width)
+    FrameworkElement RedrawToggle(string title,Func<bool> get,Action<bool> set)
+    {
+        var state=Label("",12,Skin.Secondary,true);
+        var toggle=Choice(title,42,22,()=>set(!get()));
+        toggle.BorderThickness=new Thickness(0);
+        toggle.Background=Brushes.Transparent;
+        var control=Row(state.Gap(0,0,7,0),toggle);
+        control.VerticalAlignment=VerticalAlignment.Center;
+        var line=new DockPanel{Height=32};
+        line.Dock(control,Dock.Right);
+        var name=Label(title,13,Skin.Text,true);
+        name.VerticalAlignment=VerticalAlignment.Center;
+        line.Dock(name);
+        updates.Add(()=>{
+            var on=get();
+            toggle.Content=RedrawSwitch(on);
+            state.Text=on?"重绘":"原图";
+            state.Foreground=on?Skin.Accent:Skin.Secondary;
+            AutomationProperties.SetHelpText(toggle,on?"重绘":"原图");
+        });
+        return line;
+    }
+    static FrameworkElement RedrawSwitch(bool on)
+    {
+        var dot=new Border{Width=16,Height=16,CornerRadius=new CornerRadius(8),Background=Skin.OnAccent,
+            HorizontalAlignment=on?HorizontalAlignment.Right:HorizontalAlignment.Left,VerticalAlignment=VerticalAlignment.Center,Margin=new Thickness(3,0,3,0)};
+        return new Border{Width=42,Height=22,CornerRadius=new CornerRadius(11),Background=on?Skin.Accent:Skin.Track,Child=dot};
+    }
+    StackPanel Choices<T>((string name,T id)[] values,Func<T> current,Action<T> pick,int width,string? prefix=null)
     {
         var row=Row();
         foreach(var (name,id) in values)
         {
             var b=Choice(name,width,35,()=>pick(id));
+            if(prefix!=null)AutomationProperties.SetName(b,prefix+" "+name);
             var label=Label(name,13,Dark,true);b.Content=label;
             updates.Add(()=>Select(b,EqualityComparer<T>.Default.Equals(current(),id)));
             row.Children.Add(b.Gap(0,0,6));
         }
         return row;
     }
-    DockPanel Adjust(string title,int max,string unit,Func<int> current,Action<int> change)
+    DockPanel Adjust(string title,int max,string unit,Func<int> current,Action<int> change,int min=0)
     {
         var label=Label("",13,Skin.Secondary,true);label.Width=56;label.TextAlignment=TextAlignment.Right;
-        var slider=new Slider{Width=302,Minimum=0,Maximum=max,TickFrequency=1,IsSnapToTickEnabled=true,IsMoveToPointEnabled=true};
+        var slider=new Slider{Width=302,Minimum=min,Maximum=max,TickFrequency=1,IsSnapToTickEnabled=true,IsMoveToPointEnabled=true};
         AutomationProperties.SetName(slider,title);
         slider.ValueChanged+=(_,_)=>{if(!updating)change((int)slider.Value);};
         updates.Add(()=>{slider.Value=current();label.Text=current()+unit;});
@@ -255,6 +329,7 @@ internal sealed class AppearanceDialog:PanelWindow
                 }
             }
             blur.Visibility=Value.Frost?Visibility.Visible:Visibility.Hidden;
+            blur.Opacity=Value.Frost?1:0;
             blur.CornerRadius=new CornerRadius(Value.Radius);
             Visuals.Surface(sample,photo,grain,Value,true,true);
             string material=Value.Material switch{"Frosted"=>"毛玻璃","Acrylic"=>"亚克力","Solid"=>"纯色",_=>"清透面板"};

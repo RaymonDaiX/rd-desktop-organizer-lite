@@ -11,17 +11,24 @@ public partial class App : Application
     DesktopIcons? desktop;
     readonly DispatcherTimer desktopTimer=new(){Interval=TimeSpan.FromSeconds(2)};
     bool hideIcons;
-    string hideMarker="";
+    string optOut="";
     void ApplyVisibility(bool restore=false)
     {
         if(desktop==null)return;
         try
         {
-            if(restore || !hideIcons)desktop.Restore();
+            if(restore || !hideIcons)
+            {
+                desktop.Restore();
+                if(restore)AppLog.Info("桌面图标层恢复完成");
+            }
             else if(!desktop.Hide())Board.Status("正在等待 Windows 桌面");
         }
         catch(Exception e) when(e is IOException or UnauthorizedAccessException)
-        {Board.Status("无法保存桌面图标状态");}
+        {
+            AppLog.Warn("桌面图标层操作失败："+e.GetType().Name);
+            Board.Status("无法保存桌面图标状态");
+        }
     }
     Forms.NotifyIcon? tray;
     System.Drawing.Icon? appIcon;
@@ -31,7 +38,6 @@ public partial class App : Application
     readonly List<FileSystemWatcher> watchers=[];
     readonly List<Widget> widgets=[];
     readonly List<string> history=[];
-    readonly HashSet<string> pending=new(Layout.Same);
     readonly DispatcherTimer timer=new(){Interval=TimeSpan.FromMilliseconds(400)};
     internal bool CanUndo=>history.Count>0;
     internal bool IsPreview=false;
@@ -39,24 +45,26 @@ public partial class App : Application
     protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
+        InitHover();
         #if DEBUG
         IsPreview=e.Args.Contains("--preview");
         #endif
         if(!IsPreview)
         {
-            mutex=new Mutex(true,AppIdentity.MutexName,out bool first);
-            activate=new EventWaitHandle(false,EventResetMode.AutoReset,AppIdentity.ActivateEventName);
+            mutex=new Mutex(true,@"Local\GridDesk_Desktop_v1",out bool first);
+            activate=new EventWaitHandle(false,EventResetMode.AutoReset,@"Local\GridDesk_Open_v1");
             if(!first) { if(!e.Args.Contains("--startup"))activate.Set();Shutdown();return; }
             listener=ThreadPool.RegisterWaitForSingleObject(activate,(_,_)=>Dispatcher.BeginInvoke(new Action(ShowBoard)),null,-1,false);
         }
         try
         {
-            string folder=IsPreview ? Path.Combine(Path.GetTempPath(),AppIdentity.PreviewFolderPrefix+Environment.ProcessId)
-              : AppIdentity.DataFolder();
+            string folder=IsPreview ? Path.Combine(Path.GetTempPath(),"GridDesk-Preview-"+Environment.ProcessId)
+              : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"GridDesk");
             store=new Storage(folder);
+            AppLog.Configure(IsPreview?null:folder);
             State=store.Load();
-            // 启动只读取已保存布局并清理失效引用；不扫描桌面、不分类、不重建分格。
-            if(!IsPreview && RemoveMissing()) Save();
+            if(!IsPreview) RemoveMissing();
+            if(State.Sync()) Save();
             ShellIcons.Start(Dispatcher);
             Skin.Apply(State.Look);
             Board=new Dashboard(this);
@@ -66,13 +74,21 @@ public partial class App : Application
             #endif
             Directory.CreateDirectory(folder);
             desktop=new DesktopIcons(folder);
-            hideMarker=Path.Combine(folder,"hide-original-icons");
-            // 默认不隐藏原桌面图标，仅在用户主动开启后生效。
-            hideIcons=File.Exists(hideMarker);
+            optOut=Path.Combine(folder,"show-original-icons");
+            hideIcons=!File.Exists(optOut);
             if(e.Args.Contains("--enable-startup"))GridDesk.Startup.Enabled=true;
             SetupTray();
             Watch();
-            if(State.Groups.Count>0 && (State.Widgets || e.Args.Contains("--startup") || e.Args.Contains("--enable-startup"))) ShowWidgets(); else Board.Show();
+            bool startupArg=e.Args.Contains("--startup");
+            bool widgetsMode=State.Widgets || startupArg || e.Args.Contains("--enable-startup");
+            string mode=startupArg?"自启动":widgetsMode?"桌面分格":"管理窗口";
+            int dpi=96;
+            try{dpi=(int)Math.Round(96*VisualTreeHelper.GetDpi(Board).DpiScaleX);}catch(Exception){}
+            var version=typeof(App).Assembly.GetName().Version;
+            var os=Environment.OSVersion.Version;
+            AppLog.Info($"启动 Rd桌面整理 {version?.ToString(3) ?? "1.4.3"} | Windows {os.Major}.{os.Minor}.{os.Build} | {System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture} | DPI {dpi} | 启动模式：{mode}");
+            AppLog.Info($"外观：主题 {State.Look.Theme}，材质 {State.Look.Material}，圆角 {State.Look.Radius}，不透明度 {State.Look.Transparency}");
+            if(widgetsMode) ShowWidgets(); else Board.Show();
             ApplyVisibility();SyncLoose();
             desktopTimer.Tick+=(_,_)=>{
                 if(hideIcons)ApplyVisibility();
@@ -84,18 +100,24 @@ public partial class App : Application
                 }
             };
             desktopTimer.Start();
-            SessionEnding+=(_,_)=>{desktopTimer.Stop();ApplyVisibility(true);};
+            SessionEnding+=(_,_)=>{desktopTimer.Stop();ApplyVisibility(true);AppLog.Info("系统会话结束，已恢复桌面图标层");};
+            DispatcherUnhandledException+=(_,fault)=>AppLog.Error("界面未捕获异常",fault.Exception);
             AppDomain.CurrentDomain.UnhandledException+=(_,fault)=>{
+                AppLog.Error("未捕获异常",fault.ExceptionObject as Exception);
                 try
                 {
                     File.WriteAllText(Path.Combine(folder,"last-crash.log"),
-                        $"{DateTimeOffset.Now:O}  {AppIdentity.ProductName} {typeof(App).Assembly.GetName().Version}\n{fault.ExceptionObject}");
+                        $"{DateTimeOffset.Now:O}  Rd桌面整理 {typeof(App).Assembly.GetName().Version}\n{fault.ExceptionObject}");
                 }
                 catch(Exception){ /* Do not block desktop recovery if the log cannot be written. */ }
                 ApplyVisibility(true);
             };
         }
-        catch(Exception ex) { MessageBox.Show(AppIdentity.ProductName+"启动失败\n"+ex.Message);Shutdown(1); }
+        catch(Exception ex)
+        {
+            AppLog.Error("启动失败",ex);
+            MessageBox.Show("Rd桌面整理启动失败\n"+ex.Message);Shutdown(1);
+        }
     }
     void SetupTray()
     {
@@ -117,19 +139,9 @@ public partial class App : Application
         icons.Click+=(_,_)=>{
             try
             {
-                bool next=!hideIcons;
-                if(next)
-                {
-                    if(State.DiscoverDesktop()) Save();
-                    File.WriteAllText(hideMarker,"1");
-                }
-                else
-                {
-                    if(File.Exists(hideMarker)) File.Delete(hideMarker);
-                }
-                hideIcons=next;
-                icons.Checked=hideIcons;
-                ApplyVisibility();Draw();
+                if(hideIcons) File.WriteAllText(optOut,"1"); else File.Delete(optOut);
+                icons.Checked=hideIcons=!hideIcons;
+                ApplyVisibility();SyncLoose();
             }
             catch(Exception e){MessageBox.Show(e.Message,"无法更改图标设置");}
         };
@@ -138,38 +150,25 @@ public partial class App : Application
         menu.Items.Add("退出 Rd桌面整理",null,(_,_)=>Quit());
         using var stream=GetResourceStream(new Uri("pack://application:,,,/GridDesk.ico")).Stream;
         appIcon=new System.Drawing.Icon(stream,32,32);
-        tray=new Forms.NotifyIcon{Text=AppIdentity.ProductName+" · 双击打开管理窗口",Icon=appIcon,Visible=true,ContextMenuStrip=menu};
+        tray=new Forms.NotifyIcon{Text="Rd桌面整理（Raymondaix） · 双击打开管理窗口",Icon=appIcon,Visible=true,ContextMenuStrip=menu};
         tray.DoubleClick+=(_,_)=>ShowBoard();
     }
     internal void Watch()
     {
-        timer.Tick+=(_,_)=>{
-            timer.Stop();
-            var entries=pending.ToArray();
-            pending.Clear();
-            if(State.Discover(entries.Where(Path.Exists))){ Save();Draw(); }
-        };
+        timer.Tick+=(_,_)=>{timer.Stop();if(State.Sync()){ Save();Draw(); }};
         foreach(var path in Layout.Roots.Distinct(Layout.Same))
         {
             try
             {
                 var w=new FileSystemWatcher(path){NotifyFilter=NotifyFilters.FileName|NotifyFilters.DirectoryName,InternalBufferSize=32768};
-                void Queue(string file)
-                {
-                    if(SortRules.IsIgnored(file))return;
-                    pending.Add(file);timer.Stop();timer.Start();
-                }
-                w.Created+=(_,e)=>Dispatcher.BeginInvoke(new Action(()=>{if(Path.Exists(e.FullPath))Queue(e.FullPath);}));
-                w.Error+=(_,_)=>Dispatcher.BeginInvoke(new Action(()=>{Warning="部分桌面目录无法监控，请手动刷新";Board?.Status(Warning);}));
+                void Schedule() { timer.Stop();timer.Start(); }
+                w.Created+=(_,_)=>Dispatcher.BeginInvoke(new Action(Schedule));
+                w.Error+=(_,_)=>Dispatcher.BeginInvoke(new Action(Schedule));
                 w.Deleted+=(_,e)=>Dispatcher.BeginInvoke(new Action(()=>{
-                    pending.Remove(e.FullPath);
                     if(!Path.Exists(e.FullPath)) { State.Remove(e.FullPath,false);Save();Draw(); }
                 }));
                 w.Renamed+=(_,e)=>Dispatcher.BeginInvoke(new Action(()=>{
-                    pending.Remove(e.OldFullPath);
-                    State.RenamePath(e.OldFullPath,e.FullPath);
-                    if(Path.Exists(e.FullPath) && !SortRules.IsIgnored(e.FullPath)) State.Discover([e.FullPath]);
-                    Save();Draw();
+                    State.RenamePath(e.OldFullPath,e.FullPath);Save();Draw();Schedule();
                 }));
                 w.EnableRaisingEvents=true;
                 watchers.Add(w);
@@ -201,29 +200,24 @@ public partial class App : Application
         State=Storage.Decode(history[^1]);history.RemoveAt(history.Count-1);
         State.Widgets=widgetsMode;
         RemoveMissing();
-        Save();Draw();Board.Status("已撤销上一步");
+        State.Sync();Save();Draw();Board.Status("已撤销上一步");
     }
-    bool RemoveMissing()
+    void RemoveMissing()
     {
-        bool changed=false;
         foreach(var path in State.All.Concat(State.Hidden).Concat(State.Loose).Where(Layout.OnDesktop).ToList())
-            if(!Path.Exists(path)) { State.Remove(path,false);changed=true; }
-        return changed;
+            if(!Path.Exists(path)) State.Remove(path,false);
     }
     internal void Refresh()
     {
         ShellIcons.Clear();
-        bool changed=RemoveMissing();
-        // 用户主动刷新：只更新未归类桌面项目，不自动分类或分格。
-        if(State.DiscoverDesktop()) changed=true;
-        if(changed) Save();
-        Draw();Board.Status("已刷新桌面");
+        RemoveMissing();
+        State.Sync();Save();Draw();Board.Status("已刷新桌面");
     }
     internal void Draw()
     {
         Skin.Apply(previewLook??State.Look);
         Board.Render();
-        if(!State.Widgets){SyncLoose();return;}
+        if(!State.Widgets){ResetHover(false);SyncLoose();return;}
         foreach(var w in widgets.ToArray())
         {
             if(!State.Groups.Contains(w.Section)) {w.Dismiss();widgets.Remove(w);}
@@ -245,6 +239,7 @@ public partial class App : Application
     internal void ShowBoard()
     {
         if(Board==null) return;
+        ResetHover(false);
         foreach(var w in widgets) w.Dismiss();
         widgets.Clear();
         State.Widgets=false;
@@ -254,6 +249,7 @@ public partial class App : Application
     }
     void ResetPositions()
     {
+        ResetHover(false);
         foreach(var w in widgets) w.Dismiss();
         widgets.Clear();
         Change(()=>{foreach(var g in State.Groups){g.X=null;g.Y=null;}});
@@ -261,13 +257,14 @@ public partial class App : Application
     }
     internal void ShowWidgets()
     {
-        if(State.Groups.Count==0){ShowBoard();return;}
-        State.Widgets=true;Board.Hide();Draw();Save();
+        ResetHover(false);
+        State.Widgets=true;Board.Hide();Draw();SyncHover();Save();
         foreach(var w in widgets) {w.WindowState=WindowState.Normal;w.Activate();}
     }
     internal void Quit()
     {
         Save();
+        ResetHover(false);
         foreach(var l in looseWindows.Values)l.Close();
         foreach(var w in widgets) w.Dismiss();
         widgets.Clear();Shutdown();
@@ -275,6 +272,7 @@ public partial class App : Application
     protected override void OnExit(ExitEventArgs e)
     {
         desktopTimer.Stop();ApplyVisibility(true);
+        AppLog.Info("程序退出");
         foreach(var w in watchers) w.Dispose();
         if(tray!=null){tray.Visible=false;tray.Dispose();}
         appIcon?.Dispose();listener?.Unregister(null);activate?.Dispose();mutex?.Dispose();

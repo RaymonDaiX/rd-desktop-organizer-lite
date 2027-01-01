@@ -28,9 +28,12 @@ internal static class Ui
     }
 
     static readonly Dictionary<string,string> Shapes = new(){
+        ["ai"]="M12 2 Q13 11 22 12 Q13 13 12 22 Q11 13 2 12 Q11 11 12 2 Z M19 2V7 M16.5 4.5H21.5",
+        ["art"]="M3 4 L15 7 21 13 13 21 7 15 Z M3 4 L10 11 M10 12 A2 2 0 1 1 14 12 A2 2 0 1 1 10 12 M15 7 L7 15 M16 19 L19 22 22 19 19 16",
         ["apps"]="M3 3H10V10H3Z M14 3H21V10H14Z M3 14H10V21H3Z M14 14H21V21H14Z",
         ["folder"]="M2 7Q2 4 5 4H9L12 7H19Q22 7 22 10V17Q22 20 19 20H5Q2 20 2 17Z M2 10H22",
         ["docs"]="M5 2H14L20 8V22H5Z M14 2V8H20 M9 12H16 M9 16H14",
+        ["play"]="M2 12 A10 10 0 1 1 22 12 A10 10 0 1 1 2 12 M10 8 L16 12 10 16Z",
         ["custom"]="M3 5H21V21H3Z M3 10H21 M10 10V21",
         ["plus"]="M12 4V20 M4 12H20",["search"]="M3 10 A7.5 7.5 0 1 1 18 10 A7.5 7.5 0 1 1 3 10 M16 16L22 22",
         ["desktop"]="M2 4H22V17H2Z M12 17V21 M7 21H17",
@@ -105,8 +108,9 @@ internal static class ShellIcons
     static extern IntPtr SHGetFileInfo(string path,uint attr,out Info info,uint length,uint flags);
     [DllImport("user32.dll")] static extern bool DestroyIcon(IntPtr icon);
     static readonly Dictionary<string,BitmapSource?> cache=new(Layout.Same);
+    static readonly Dictionary<string,AppOrigin> origins=new(Layout.Same);
     static readonly BlockingCollection<string> queue=new();
-    static readonly Dictionary<string,List<Action<BitmapSource?>>> pending=new(Layout.Same);
+    static readonly Dictionary<string,List<Action<BitmapSource?,AppOrigin>>> pending=new(Layout.Same);
     public static void Start(Dispatcher dispatcher)
     {
         var thread=new Thread(()=>{
@@ -127,44 +131,71 @@ internal static class ShellIcons
                     }
                 }
                 catch(Exception){ bitmap=null; }
+                AppOrigin origin=AppOrigin.ThirdParty;
+                try { origin=AppOriginResolver.Resolve(file); }
+                catch(Exception){ origin=AppOrigin.ThirdParty; }
                 dispatcher.BeginInvoke(new Action(()=>{
+                    origins[file]=origin;
                     cache[file]=bitmap;
-                    if(pending.Remove(file,out var actions)) foreach(var action in actions) action(bitmap);
+                    if(pending.Remove(file,out var actions)) foreach(var action in actions) action(bitmap,origin);
                 }));
             }
         }){IsBackground=true,Name="Shell icons"};
         thread.SetApartmentState(ApartmentState.STA);
         thread.Start();
     }
-    public static void Clear()=>cache.Clear();
-    public static FrameworkElement For(string path,double size)
+    public static void Clear(){cache.Clear();origins.Clear();}
+    public static ShellIconView For(string path,double size,Appearance look)
     {
-        var host=new Border{Width=size,Height=size,Child=Icon("docs",size*.8)};
-        void Apply(BitmapSource? bmp)
-        {
-            if(bmp==null)return;
-            var pixels=new byte[bmp.PixelWidth*bmp.PixelHeight*4];
-            new FormatConvertedBitmap(bmp,PixelFormats.Bgra32,null,0).CopyPixels(pixels,bmp.PixelWidth*4,0);
-            int visible=0,light=0;
-            for(int i=0;i<pixels.Length;i+=4)
-            {
-                if(pixels[i+3]<50) continue;
-                visible++;
-                if(pixels[i]+pixels[i+1]+pixels[i+2]>694)light++;
-            }
-            if(visible==0)return;
-            if(light>visible*.90)
-            {
-                host.Background=Ink("#283449");
-                host.CornerRadius=new CornerRadius(size*.24);
-                host.Padding=new Thickness(3);
-            }
-            host.Child=new Image{Source=bmp,Stretch=Stretch.Uniform};
-            RenderOptions.SetBitmapScalingMode(host,BitmapScalingMode.HighQuality);
-        }
-        if(cache.TryGetValue(path,out var source)) Apply(source);
+        var view=new ShellIconView(size,look);
+        void Apply(BitmapSource? bmp,AppOrigin origin)=>view.Complete(bmp,origin);
+        if(cache.TryGetValue(path,out var source)) Apply(source,origins.TryGetValue(path,out var origin)?origin:AppOrigin.ThirdParty);
         else if(pending.TryGetValue(path,out var list)) list.Add(Apply);
         else { pending[path]=[Apply];queue.Add(path); }
-        return host;
+        return view;
+    }
+}
+
+internal sealed class ShellIconView:Grid
+{
+    readonly double size;
+    BitmapSource? source;
+    AppOrigin origin=AppOrigin.ThirdParty;
+    Appearance look;
+    bool? rendered;
+    internal ShellIconView(double size,Appearance look)
+    {
+        this.size=size;
+        this.look=look;
+        Width=size;
+        Height=size;
+        Render(RedrawFor(look));
+    }
+    bool RedrawFor(Appearance current)=>origin==AppOrigin.Other||(origin==AppOrigin.Windows?current.RedrawWindows:current.RedrawThirdParty);
+    internal void Restyle(Appearance look)
+    {
+        this.look=look;
+        var redraw=RedrawFor(look);
+        if(rendered==redraw) return;
+        Render(redraw);
+    }
+    internal void Complete(BitmapSource? bmp,AppOrigin from)
+    {
+        origin=from;
+        source=bmp;
+        Render(RedrawFor(look));
+    }
+    void Render(bool redraw)
+    {
+        rendered=redraw;
+        Children.Clear();
+        if(redraw)
+        {
+            var host=IconArt.ShellHost(size);
+            IconArt.ApplyShell(host,source,size);
+            Children.Add(host);
+        }
+        else if(source==null) Children.Add(Ui.Icon("docs",size*.8));
+        else Children.Add(new Image{Source=source,Stretch=Stretch.Uniform,HorizontalAlignment=HorizontalAlignment.Center,VerticalAlignment=VerticalAlignment.Center});
     }
 }

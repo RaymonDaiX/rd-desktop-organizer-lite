@@ -6,6 +6,9 @@ internal sealed class Widget:Window
     readonly App app;
     internal readonly WindowEffects Effects;
     public Section Section {get;}
+    internal bool PeekExpanded;
+    bool peekApplied,peekHeightApplied;
+    internal bool NeedsPeek => !Section.Folded && FullHeight()>Section.H;
     readonly DispatcherTimer debounce=new(){Interval=TimeSpan.FromMilliseconds(300)};
     bool closing;
     public Widget(App app,Section g,int index)
@@ -14,7 +17,7 @@ internal sealed class Widget:Window
         this.app=app;Section=g;Title="Rd桌面整理 · "+g.Name;
         WindowStyle=WindowStyle.None;ShowInTaskbar=false;AllowsTransparency=true;Background=Brushes.Transparent;
         Effects=new WindowEffects(this);
-        SourceInitialized+=(_,_)=>Effects.Attach();
+        SourceInitialized+=(_,_)=>{WindowEffects.HideFromSwitcher(this);Effects.Attach();};
         WindowStartupLocation=WindowStartupLocation.Manual;ResizeMode=ResizeMode.CanResize;MinWidth=GridSteps.MinWidth;
         var screen=SystemParameters.WorkArea;
         double width=Math.Min(390,(screen.Width-64)/3-16),height=Math.Min(310,(screen.Height-64)/2-16);
@@ -28,7 +31,9 @@ internal sealed class Widget:Window
         WindowChrome.SetWindowChrome(this,new WindowChrome{CaptionHeight=0,ResizeBorderThickness=new Thickness(6),GlassFrameThickness=new Thickness(0),CornerRadius=new CornerRadius(10),UseAeroCaptionButtons=false});
         Render();
         debounce.Tick+=(_,_)=>{debounce.Stop();app.Save();};
-        Loaded+=(_,_)=>Record();
+        Loaded+=(_,_)=>{WindowEffects.HideFromSwitcher(this);Record();};
+        MouseEnter+=(_,_)=>app.HoverEnter(this);
+        MouseLeave+=(_,_)=>app.HoverLeave(this);
         LocationChanged+=(_,_)=>Record();
         SizeChanged+=(_,_)=>{Record();Effects.Clip(app.CurrentAppearance.Radius);};
         Closing+=(_,e)=>{if(!closing){e.Cancel=true;Dispatcher.BeginInvoke(new Action(app.ShowBoard));}};
@@ -37,23 +42,71 @@ internal sealed class Widget:Window
             if(e.Key==Key.Z && Keyboard.Modifiers==ModifierKeys.Control) app.Undo();
         };
     }
+    double FullHeight()
+    {
+        int count=System.Linq.Enumerable.Count(Section.Paths);
+        int cols=Math.Max(1,GridSteps.Columns(Width,app.State.Compact));
+        return GridSteps.FrameHeight+Math.Ceiling(count/(double)cols)*GridSteps.Row(app.State.Compact);
+    }
+    double PreviewHeight()
+    {
+        double bottom=SystemParameters.WorkArea.Bottom;
+        var hwnd=new System.Windows.Interop.WindowInteropHelper(this).Handle;
+        if(hwnd!=IntPtr.Zero)
+        {
+            var wa=System.Windows.Forms.Screen.FromHandle(hwnd).WorkingArea;
+            var src=PresentationSource.FromVisual(this);
+            if(src?.CompositionTarget!=null) bottom=src.CompositionTarget.TransformFromDevice.Transform(new Point(0,wa.Bottom)).Y;
+        }
+        double wanted=Math.Max(Section.H,FullHeight());
+        return Math.Max(Section.H,Math.Min(wanted,bottom-Top));
+    }
     void Record()
     {
         if(!IsLoaded || WindowState!=WindowState.Normal || closing || ActualWidth<MinWidth)return;
         Section.X=Left;Section.Y=Top;Section.W=ActualWidth;
-        if(!Section.Folded && ActualHeight>=GridSteps.MinHeight-1) Section.H=ActualHeight;
+        if(!Section.Folded && !PeekExpanded && !peekHeightApplied && ActualHeight>=GridSteps.MinHeight-1) Section.H=ActualHeight;
         debounce.Stop();debounce.Start();
+    }
+    internal void CommitPhysicalPosition(int physicalX,int physicalY)
+    {
+        var source=PresentationSource.FromVisual(this);
+        var point=source?.CompositionTarget is { } target
+            ? target.TransformFromDevice.Transform(new Point(physicalX,physicalY))
+            : new Point(physicalX,physicalY);
+        double x=point.X,y=point.Y;
+        if(Math.Abs(Left-x)>0.01 || Math.Abs(Top-y)>0.01)
+        {
+            Left=x;Top=y;
+        }
+        Section.X=Left;Section.Y=Top;
+        if(IsLoaded && WindowState==WindowState.Normal && !closing && ActualWidth>=MinWidth)
+        {
+            debounce.Stop();debounce.Start();
+        }
     }
     public void Render()
     {
         var g=Section;
-        double desiredHeight=g.H;
+        if(g.Folded)PeekExpanded=false;
+        if(!g.Folded && peekApplied!=PeekExpanded && Content is Card)
+        {
+            peekApplied=PeekExpanded;
+            peekHeightApplied=PeekExpanded;
+            Height=PeekExpanded?PreviewHeight():g.H;
+            if(!PeekExpanded)Dispatcher.BeginInvoke(new Action(()=>peekHeightApplied=false));
+            return;
+        }
+        bool folded=g.Folded;
+        double desiredHeight=PeekExpanded?PreviewHeight():g.H;
         Title="Rd桌面整理 · "+g.Name;
-        MinHeight=g.Folded?58:GridSteps.MinHeight;MaxHeight=g.Folded?58:double.PositiveInfinity;
-        Height=g.Folded?58:desiredHeight;
+        MinHeight=folded?58:GridSteps.MinHeight;MaxHeight=folded?58:double.PositiveInfinity;
+        peekHeightApplied=PeekExpanded;
+        Height=folded?58:desiredHeight;
         var offset=(Content as Card)?.Scroll.VerticalOffset??0;
-        var card=new Card(app,this,g,g.Paths){VerticalAlignment=VerticalAlignment.Stretch};
+        var card=new Card(app,this,g,g.Paths,false){VerticalAlignment=VerticalAlignment.Stretch};
         Content=card;
+        peekApplied=PeekExpanded;
         if(IsLoaded)Effects.Restyle(app.CurrentAppearance);
         if(offset>0)card.Scroll.ScrollToVerticalOffset(offset);
     }
